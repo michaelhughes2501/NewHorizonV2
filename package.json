@@ -13,6 +13,7 @@
     "test": "tsx --test src/server-runtime.test.ts"
   },
   "dependencies": {
+    "@neon/auth": "^0.8.2",
     "@tailwindcss/vite": "^4.1.14",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
