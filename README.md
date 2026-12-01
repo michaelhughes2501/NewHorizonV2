@@ -29,7 +29,7 @@ Open the folder in VS Code → **Run and Debug** → select **"Start Dev Server"
 |-------|-----------|
 | Frontend | React 19 + TypeScript + Tailwind v4 |
 | Backend | Express 4 + Node.js |
-| Database | SQLite (better-sqlite3) |
+| Database | Neon Postgres (`pg`); in-memory PGlite for tests and local runs |
 | Build | Vite 6 + tsx |
 | Animations | Motion (Framer Motion) |
 | Icons | Lucide React |
@@ -141,12 +141,20 @@ new-horizon/
 
 ## 🔑 Default Admin Setup
 
-After registering, promote yourself to admin in the SQLite database:
+After registering, promote yourself to admin in Postgres (Neon SQL editor or psql):
 
-```bash
-# Install sqlite3 CLI if needed, then:
-sqlite3 data/app.db "UPDATE users SET role='super_admin', is_admin=1 WHERE username='YOUR_USERNAME';"
+```sql
+UPDATE users SET role = 'super_admin', is_admin = 1 WHERE username = 'YOUR_USERNAME';
 ```
+
+## 🐘 Neon Postgres
+
+1. Create the `nhv2` database in the New_Horizons Neon project, then put its pooled and unpooled connection strings in `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+2. `npm run migrate` creates the 24 tables (safe to re-run).
+3. To bring over an old `data/app.db`: `npm i --no-save better-sqlite3`, then `npm run import:sqlite -- data/app.db`. Run it on a Neon branch first.
+4. `npm test` runs the whole API against an in-memory Postgres, so it needs no database server.
+
+Vault files still live in `documents.file_data`. Moving them to object storage is the next step.
 
 Then refresh the app — you'll see the Admin Panel in the sidebar.
 
