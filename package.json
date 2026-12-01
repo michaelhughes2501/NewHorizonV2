@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/server-runtime.test.ts"
+    "test": "tsx --test src/server-runtime.test.ts src/db.test.ts src/api.test.ts",
+    "migrate": "tsx scripts/migrate.ts",
+    "import:sqlite": "tsx scripts/import-sqlite.ts"
   },
   "dependencies": {
     "@neon/auth": "^0.8.2",
@@ -19,7 +21,6 @@
     "@types/react-dom": "^19.2.3",
     "@vercel/speed-insights": "^2.1.1",
     "@vitejs/plugin-react": "^5.0.4",
-    "better-sqlite3": "^12.4.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
     "dotenv": "^17.2.3",
@@ -31,15 +32,17 @@
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.18.6",
     "tailwind-merge": "^3.5.0",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "pg": "^8.16.3",
+    "@electric-sql/pglite": "^0.6.1"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.12",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
-    "typescript": "~5.8.2"
+    "typescript": "~5.8.2",
+    "@types/pg": "^8.15.5"
   }
 }
