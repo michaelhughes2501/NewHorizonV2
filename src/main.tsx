@@ -5,7 +5,9 @@ import { injectSpeedInsights } from '@vercel/speed-insights';
 import App from './App.tsx';
 import './index.css';
 
-injectSpeedInsights();
+// In dev the SDK loads a debug script from va.vercel-scripts.com, which the
+// server's CSP blocks; production builds load it same-origin from /_vercel.
+if (import.meta.env.PROD) injectSpeedInsights();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
