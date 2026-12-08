@@ -7,6 +7,12 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
   return {
     plugins: [react(), tailwindcss()],
+    define: {
+      // Vercel sets VERCEL=1 during its builds. Speed Insights loads its script
+      // from /_vercel/..., which only exists on Vercel, so other hosts (e.g.
+      // `npm start` serving dist/) skip it instead of logging a script error.
+      __VERCEL_DEPLOY__: JSON.stringify(env.VERCEL === '1'),
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
