@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
@@ -17,13 +17,15 @@ export default defineConfig(({ mode }) => {
       port: 5173,
     },
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         output: {
           // Long-lived vendor chunks: they change far less often than app code,
           // so returning visitors keep them cached.
-          manualChunks: {
-            react: ['react', 'react-dom', 'react-dom/client', 'react-router-dom'],
-            motion: ['motion'],
+          codeSplitting: {
+            groups: [
+              { name: 'react', test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/ },
+              { name: 'motion', test: /node_modules[\\/](motion|framer-motion|motion-dom|motion-utils)[\\/]/ },
+            ],
           },
         },
       },
