@@ -1,8 +1,11 @@
 // Applies migrations/001_init.sql to the database in DATABASE_URL_UNPOOLED
 // (or DATABASE_URL). Every statement uses IF NOT EXISTS, so re-running is safe.
 //   DATABASE_URL_UNPOOLED=postgres://... npm run migrate
+import { config as loadDotenv } from "dotenv";
 import pg from "pg";
 import { SCHEMA_SQL } from "../src/db.ts";
+
+loadDotenv({ quiet: true });
 
 const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!url) {

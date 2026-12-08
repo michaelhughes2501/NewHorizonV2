@@ -1,3 +1,4 @@
+import { config as loadDotenv } from "dotenv";
 import express from "express";
 import helmet from "helmet";
 import { createServer as createViteServer } from "vite";
@@ -8,6 +9,9 @@ import fs from "fs";
 import { sanitise, isValidEmail, checkRate, moderate, type RateAction } from "./src/server-security.ts";
 import { resolveRuntimeMode, shouldExposeResetToken, forgotPasswordResponse } from "./src/server-runtime.ts";
 import { createDb, isUniqueViolation } from "./src/db.ts";
+
+// Load .env (README: `cp .env.example .env`). Real environment variables win.
+loadDotenv({ quiet: true });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

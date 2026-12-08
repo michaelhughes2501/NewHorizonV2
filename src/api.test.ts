@@ -16,7 +16,9 @@ let log = "";
 
 before(async () => {
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production", DB_DRIVER: "pglite", PORT: String(PORT) };
-  delete env.DATABASE_URL;
+  // Empty (not deleted) so the server's dotenv load cannot pull a real
+  // DATABASE_URL in from a developer's .env file.
+  env.DATABASE_URL = "";
   server = spawn(process.execPath, ["--import", "tsx", "server.ts"], { cwd: root, env });
   server.stdout?.on("data", (d) => (log += d));
   server.stderr?.on("data", (d) => (log += d));
