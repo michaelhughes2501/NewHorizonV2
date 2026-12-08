@@ -432,7 +432,9 @@ export default function App() {
             <AppRoutes />
           </AuthProvider>
         </BrowserRouter>
-        <Analytics />
+        {/* Same as Speed Insights in main.tsx: the dev debug script is blocked by the
+            server CSP, and /_vercel only exists on Vercel deployments. */}
+        {import.meta.env.PROD && __VERCEL_DEPLOY__ && <Analytics />}
       </MotionConfig>
     </LazyMotion>
   );
