@@ -7,6 +7,7 @@ import {
   Bell, Archive, UserCircle, Briefcase, FileText, ShieldAlert, HelpCircle,
   Heart, BookOpen, Star, TrendingUp, Globe, PhoneCall,
 } from 'lucide-react';
+import { Analytics } from '@vercel/analytics/react';
 import { AuthProvider, useAuth } from './AuthContext';
 import { AppNotification } from './types';
 import { cn } from './lib/cn';
@@ -431,6 +432,7 @@ export default function App() {
             <AppRoutes />
           </AuthProvider>
         </BrowserRouter>
+        <Analytics />
       </MotionConfig>
     </LazyMotion>
   );
