@@ -101,7 +101,7 @@ Open the folder in VS Code → **Run and Debug** → select **"Start Dev Server"
 
 ```
 new-horizon/
-├── server.ts              # Express API + SQLite + all routes
+├── server.ts              # Express API + all routes (Postgres via src/db.ts)
 ├── src/
 │   ├── main.tsx           # React entry point
 │   ├── App.tsx            # Layout, navigation, tab routing
