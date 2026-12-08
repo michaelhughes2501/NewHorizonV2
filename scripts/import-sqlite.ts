@@ -5,7 +5,10 @@
 // Rows whose primary key already exists are skipped, so re-running is safe.
 // Columns that older app.db files never got (added by the old startup
 // ALTER TABLEs) fall back to the Postgres column default.
+import { config as loadDotenv } from "dotenv";
 import pg from "pg";
+
+loadDotenv({ quiet: true });
 
 // Parent tables before the tables that point at them.
 export const TABLE_ORDER = [
