@@ -28,9 +28,9 @@ Open the folder in VS Code → **Run and Debug** → select **"Start Dev Server"
 | Layer | Technology |
 |-------|-----------|
 | Frontend | React 19 + TypeScript + Tailwind v4 |
-| Backend | Express 4 + Node.js |
+| Backend | Express 5 + Node.js |
 | Database | Neon Postgres (`pg`); in-memory PGlite for tests and local runs |
-| Build | Vite 6 + tsx |
+| Build | Vite 8 + tsx |
 | Animations | Motion (Framer Motion) |
 | Icons | Lucide React |
 
@@ -101,7 +101,7 @@ Open the folder in VS Code → **Run and Debug** → select **"Start Dev Server"
 
 ```
 new-horizon/
-├── server.ts              # Express API + SQLite + all routes
+├── server.ts              # Express API + all routes (Postgres via src/db.ts)
 ├── src/
 │   ├── main.tsx           # React entry point
 │   ├── App.tsx            # Layout, navigation, tab routing

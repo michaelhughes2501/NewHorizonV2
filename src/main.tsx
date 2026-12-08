@@ -8,6 +8,10 @@ import './index.css';
 // In dev the package loads a debug script from va.vercel-scripts.com, which the
 // server's CSP (script-src 'self') blocks. Production loads it same-origin.
 if (import.meta.env.PROD) injectSpeedInsights();
+// In dev the SDK loads a debug script from va.vercel-scripts.com, which the
+// server's CSP blocks; production builds load it same-origin from /_vercel,
+// which only exists when the build was made and served by Vercel.
+if (import.meta.env.PROD && __VERCEL_DEPLOY__) injectSpeedInsights();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

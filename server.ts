@@ -1,3 +1,4 @@
+import { config as loadDotenv } from "dotenv";
 import express from "express";
 import helmet from "helmet";
 import { createServer as createViteServer } from "vite";
@@ -8,6 +9,9 @@ import fs from "fs";
 import { sanitise, isValidEmail, checkRate, moderate, type RateAction } from "./src/server-security.ts";
 import { resolveRuntimeMode, shouldExposeResetToken, forgotPasswordResponse } from "./src/server-runtime.ts";
 import { createDb, isUniqueViolation } from "./src/db.ts";
+
+// Load .env (README: `cp .env.example .env`). Real environment variables win.
+loadDotenv({ quiet: true });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -64,23 +68,8 @@ async function awardAchievement(userId: string, badge: string, label: string) {
 // ─── Server ───────────────────────────────────────────────────────────────────
 async function startServer() {
   const app = express();
-  // Express 4 ignores a rejected promise from an async handler, which would
-  // leave the request hanging and crash the process. Route every handler's
-  // rejection to next(err) instead.
-  for (const method of ["get", "post", "put", "delete", "patch", "use"] as const) {
-    const original = (app as any)[method].bind(app);
-    (app as any)[method] = (...args: any[]) =>
-      original(...args.map((fn) =>
-        typeof fn === "function" && fn.length < 4
-          ? (req: any, res: any, next: any) => {
-              try {
-                const out = fn(req, res, next);
-                if (out && typeof out.catch === "function") out.catch(next);
-              } catch (err) { next(err); }
-            }
-          : fn,
-      ));
-  }
+  // Express 5 forwards a rejected promise from an async handler to next(err),
+  // so failed queries reach the JSON error handler below.
   const PORT = Number(process.env.PORT) || 3000;
   // Production unless explicitly asked otherwise (see src/server-runtime.ts).
   const RUNTIME_MODE = resolveRuntimeMode();
