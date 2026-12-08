@@ -28,7 +28,7 @@ Open the folder in VS Code → **Run and Debug** → select **"Start Dev Server"
 | Layer | Technology |
 |-------|-----------|
 | Frontend | React 19 + TypeScript + Tailwind v4 |
-| Backend | Express 4 + Node.js |
+| Backend | Express 5 + Node.js |
 | Database | Neon Postgres (`pg`); in-memory PGlite for tests and local runs |
 | Build | Vite 8 + tsx |
 | Animations | Motion (Framer Motion) |
