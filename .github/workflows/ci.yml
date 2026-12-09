@@ -48,3 +48,13 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  compose:
+    name: Docker Compose (Postgres, migrate, app) answers 200
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait app
+      - run: for p in / /api/health /tools; do curl -fsS -o /dev/null "http://localhost:3000$p"; done
+      - if: failure()
+        run: docker compose logs
