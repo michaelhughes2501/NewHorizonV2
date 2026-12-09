@@ -179,8 +179,8 @@ CREATE TABLE IF NOT EXISTS legal_cases (
 );
 CREATE INDEX IF NOT EXISTS legal_cases_user_idx ON legal_cases (user_id);
 
--- file_data still holds the base64 file. Moving it to object storage is a
--- separate step (see README "Neon Postgres").
+-- file_data holds the base64 file for rows saved before object storage;
+-- 002_document_storage.sql adds storage_key for files kept in the bucket.
 CREATE TABLE IF NOT EXISTS documents (
   id         text PRIMARY KEY,
   user_id    text NOT NULL REFERENCES users (id) ON DELETE CASCADE,

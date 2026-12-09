@@ -15,7 +15,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const SCHEMA_SQL = fs.readFileSync(path.join(here, "..", "migrations", "001_init.sql"), "utf8");
+// Every file in migrations/, in name order. Each statement is safe to re-run.
+const MIGRATIONS_DIR = path.join(here, "..", "migrations");
+export const SCHEMA_SQL = fs
+  .readdirSync(MIGRATIONS_DIR)
+  .filter((f) => f.endsWith(".sql"))
+  .sort()
+  .map((f) => fs.readFileSync(path.join(MIGRATIONS_DIR, f), "utf8"))
+  .join("\n");
 
 export type Db = {
   kind: "postgres" | "pglite";
