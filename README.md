@@ -154,7 +154,14 @@ UPDATE users SET role = 'super_admin', is_admin = 1 WHERE username = 'YOUR_USERN
 3. To bring over an old `data/app.db`: `npm i --no-save better-sqlite3`, then `npm run import:sqlite -- data/app.db`. Run it on a Neon branch first.
 4. `npm test` runs the whole API against an in-memory Postgres, so it needs no database server.
 
-Vault files still live in `documents.file_data`. Moving them to object storage is the next step.
+### Vault files in object storage
+
+Set `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and `STORAGE_BUCKET` (from Neon Console > Connect > Storage, or any S3-compatible bucket) and new Vault uploads go to the bucket under `documents/<user id>/<document id>`; the row keeps only `storage_key` and `file_size` (`src/storage.ts`, `src/documents.ts`). Without them, files stay in `documents.file_data` as before, and production logs one warning.
+
+- Run `npm run migrate` first: `migrations/002_document_storage.sql` adds the two columns. Until it runs, the server keeps files in the database.
+- Files are served only through `GET /api/documents/:id/file` after the owner check; the bucket is never public. Deleting a document deletes its object.
+- Uploads are checked on the server: PDF, PNG, JPEG, WEBP, GIF, HEIC, Word or plain text, up to 10 MB, and the file's first bytes must match its type.
+- Older rows keep working from `file_data`. To move them into the bucket: `npm run storage:copy-documents` (dry run, changes nothing), then `-- --apply` (uploads, checks each copy, sets `storage_key`, keeps `file_data`), then `-- --apply --clear` (clears `file_data` once each stored copy checks out). Safe to re-run. Try it on a Neon branch first.
 
 Then refresh the app — you'll see the Admin Panel in the sidebar.
 
@@ -173,3 +180,25 @@ npm start
 The server serves the built `dist/` folder in production mode.
 
 **Runtime modes.** `npm start` always runs in production mode unless `NODE_ENV` is explicitly `development` or `test`. `npm run dev` runs `tsx server.ts --dev --expose-reset-token`, which turns on the Vite dev server and returns password-reset tokens in the forgot-password response so you can test resets without email. That token shortcut is never available in production mode, and in dev mode it needs the explicit `--expose-reset-token` flag or `EXPOSE_DEV_RESET_TOKEN=true`. Run `npm test` to check these rules.
+
+## 🐳 Docker Compose
+
+```bash
+docker compose up --build     # Postgres 16, one-off `npm run migrate`, app on http://localhost:3000
+docker compose down -v        # stop and delete the database volume
+```
+
+Set `WEB_PORT` if 3000 is taken. Other settings are read from `.env` if it exists.
+Behind antivirus or a TLS-intercepting proxy: `docker build --secret id=ca,src=/path/to/ca.crt .`
+
+## ✅ Release readiness (Dec 2026 sweep)
+
+| Check | Status |
+|---|---|
+| Install / CI | **Fixed:** `package-lock.json` on `master` was invalid JSON (a merge in `43eeab4` spliced two lockfiles), so `npm ci` failed in CI and on every deploy. Restored from the last valid version; `package.json` is unchanged |
+| Authentication and permissions | Verified on Postgres and in Docker: register, `/api/auth/me` 200, signed out 401, admin routes 403 for members and 401 signed out, wrong password 401, logout ends the session |
+| Database migrations | `npm run migrate` builds a fresh Postgres (24 tables) and re-runs cleanly ("Schema is up to date") |
+| Tests and build | `tsc --noEmit` clean, 13 tests pass, `vite build` passes, `npm audit` 0 |
+| Docker images | Image builds; Compose: db healthy, migrate exit 0, app healthy; `/`, `/api/health`, `/tools` answer 200 |
+| Backups and restore | **Not verified.** Neon has point-in-time restore; test a branch restore before launch |
+| Production health checks | **Not verified** from here; `/api/health` is the probe |

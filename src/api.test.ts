@@ -164,8 +164,18 @@ test("every module works on Postgres", async () => {
   assert.ok((await ok("GET", "/api/notifications", B)).every((n: any) => n.is_read === 1));
 
   // Vault, housing, reports, blocking, progress
-  const doc = await ok("POST", "/api/documents", A, { title: "ID", file_name: "id.png", file_type: "image/png", file_data: "aGVsbG8=" });
+  // No storage settings here, so the file stays in documents.file_data. 80 KB is
+  // past the 50,000-character cut the text sanitiser applies to other fields.
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(80 * 1024, 7)]);
+  const doc = await ok("POST", "/api/documents", A, { title: "ID", file_name: "id.png", file_type: "image/png", file_data: png.toString("base64") });
   assert.equal((await ok("GET", "/api/documents", A))[0].file_name, "id.png");
+  const file = await fetch(`${base}/api/documents/${doc.id}/file`, { headers: { authorization: `Bearer ${A}` } });
+  assert.equal(file.status, 200);
+  assert.ok(Buffer.from(await file.arrayBuffer()).equals(png), "the file comes back whole");
+  assert.equal((await call("GET", `/api/documents/${doc.id}/file`, B)).status, 404);
+  assert.equal((await call("POST", "/api/documents", A, { title: "x", file_type: "image/png", file_data: "aGVsbG8=" })).status, 415);
+  const note = await ok("POST", "/api/documents", A, { title: "Birth certificate", category: "identity", file_name: "Birth certificate" });
+  await ok("DELETE", `/api/documents/${note.id}`, A);
   await ok("DELETE", `/api/documents/${doc.id}`, A);
   await ok("POST", "/api/housing", A, { name: "House" });
   assert.equal((await ok("GET", "/api/housing", B))[0].posted_by_name, "alex");

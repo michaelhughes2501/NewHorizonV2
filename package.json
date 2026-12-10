@@ -10,11 +10,13 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/server-runtime.test.ts src/server-security.test.ts src/db.test.ts src/api.test.ts",
+    "test": "tsx --test src/server-runtime.test.ts src/server-security.test.ts src/db.test.ts src/api.test.ts src/documents.test.ts",
     "migrate": "tsx scripts/migrate.ts",
-    "import:sqlite": "tsx scripts/import-sqlite.ts"
+    "import:sqlite": "tsx scripts/import-sqlite.ts",
+    "storage:copy-documents": "tsx scripts/copy-documents-to-storage.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1187.0",
     "@electric-sql/pglite": "^0.6.1",
     "@neon/auth": "^0.8.2",
     "@tailwindcss/vite": "^4.1.14",

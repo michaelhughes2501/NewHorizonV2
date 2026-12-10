@@ -1,4 +1,4 @@
-// Applies migrations/001_init.sql to the database in DATABASE_URL_UNPOOLED
+// Applies every file in migrations/ (in name order) to the database in DATABASE_URL_UNPOOLED
 // (or DATABASE_URL). Every statement uses IF NOT EXISTS, so re-running is safe.
 //   DATABASE_URL_UNPOOLED=postgres://... npm run migrate
 import { config as loadDotenv } from "dotenv";
