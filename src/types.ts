@@ -32,8 +32,11 @@ export interface AppNotification {
 
 export interface Kite {
   id: string;
-  sender_id: string;
-  receiver_id: string;
+  /** null when the post is anonymous: the API never reveals who wrote it */
+  sender_id: string | null;
+  receiver_id: string | null;
+  /** true when you sent this kite */
+  is_mine?: boolean;
   content: string;
   is_anonymous?: number;
   is_read?: number;
@@ -44,7 +47,9 @@ export interface Kite {
 
 export interface Thread {
   id: string;
-  author_id: string;
+  /** null when the post is anonymous: the API never reveals who wrote it */
+  author_id: string | null;
+  is_mine?: boolean;
   author_name: string;
   title: string;
   content: string;
@@ -60,7 +65,9 @@ export interface Thread {
 export interface Reply {
   id: string;
   thread_id: string;
-  author_id: string;
+  /** null when the post is anonymous: the API never reveals who wrote it */
+  author_id: string | null;
+  is_mine?: boolean;
   author_name: string;
   content: string;
   is_anonymous?: number;
@@ -111,7 +118,9 @@ export interface Group {
 export interface GroupMessage {
   id: string;
   group_id: string;
-  sender_id: string;
+  /** null when the post is anonymous: the API never reveals who wrote it */
+  sender_id: string | null;
+  is_mine?: boolean;
   sender_name: string;
   content: string;
   is_anonymous?: number;
@@ -145,7 +154,9 @@ export interface Achievement {
 
 export interface SuccessStory {
   id: string;
-  user_id: string;
+  /** null when the post is anonymous: the API never reveals who wrote it */
+  user_id: string | null;
+  is_mine?: boolean;
   author_name: string;
   title: string;
   content: string;

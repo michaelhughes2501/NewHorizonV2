@@ -7,7 +7,7 @@ import { usePoll } from '../hooks/usePoll';
 const CATEGORIES = ['general', 'employment', 'mental health', 'sobriety', 'housing', 'family', 'legal', 'education', 'spiritual'];
 
 export default function Groups() {
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const [groups, setGroups] = useState<any[]>([]);
   const [active, setActive] = useState<any>(null);
   const [messages, setMessages] = useState<any[]>([]);
@@ -65,7 +65,7 @@ export default function Groups() {
       <div className="flex-1 overflow-y-auto p-5 space-y-3">
         {messages.length === 0 && <p className="text-center text-ink-3 text-sm mt-8">No messages yet. Start the conversation!</p>}
         {messages.map(m => {
-          const mine = m.sender_id === user?.id;
+          const mine = !!m.is_mine;
           return (
             <div key={m.id} className={`flex items-end gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
               {!mine && <AvatarBubble name={m.is_anonymous ? '?' : m.sender_name} color={m.is_anonymous ? '#6B7280' : m.avatar_color} size={28} />}

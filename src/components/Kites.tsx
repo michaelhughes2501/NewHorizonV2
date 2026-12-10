@@ -5,7 +5,7 @@ import { AvatarBubble } from './ui/AvatarBubble';
 import { usePoll } from '../hooks/usePoll';
 
 export default function Kites() {
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const [convos, setConvos] = useState<any[]>([]);
   const [active, setActive] = useState<any>(null);
   const [messages, setMessages] = useState<any[]>([]);
@@ -28,7 +28,7 @@ export default function Kites() {
       .then(r => r.json()).then(d => Array.isArray(d) && setConvos(d)).catch(() => {});
 
   const fetchThread = (otherId: string) =>
-    fetch(`/api/kites/thread/${otherId}`, { headers: { Authorization: `Bearer ${token}` } })
+    fetch(`/api/kites/thread/${encodeURIComponent(otherId)}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json()).then(d => Array.isArray(d) && setMessages(d)).catch(() => {});
 
   const send = async (e: React.FormEvent) => {
@@ -38,7 +38,7 @@ export default function Kites() {
     try {
       await fetch('/api/kites', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ receiverId: active.other_user_id, content: newMsg, is_anonymous: isAnon })
+        body: JSON.stringify({ receiverId: active.other_user_id, content: newMsg, is_anonymous: isAnon && !active.is_anonymous_thread })
       });
       setNewMsg('');
       fetchThread(active.other_user_id);
@@ -58,16 +58,19 @@ export default function Kites() {
           <ArrowLeft size={16} />
         </button>
         <AvatarBubble name={active.other_user_name} color={active.avatar_color} size={36} />
-        <span className="font-semibold text-ink">{active.other_user_name}</span>
+        <div className="min-w-0">
+          <span className="font-semibold text-ink">{active.other_user_name}</span>
+          {active.is_anonymous_thread && <p className="text-xs text-ink-3">They chose to stay anonymous. Your replies show your name.</p>}
+        </div>
       </div>
       <div className="flex-1 overflow-y-auto p-5 space-y-3">
         {messages.map(m => {
-          const mine = m.sender_id === user?.id;
+          const mine = !!m.is_mine;
           return (
             <div key={m.id} className={`flex items-end gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
               {!mine && <AvatarBubble name={m.is_anonymous ? '?' : m.sender_name} color={m.is_anonymous ? '#6B7280' : m.avatar_color} size={28} />}
               <div className={`max-w-xs px-4 py-3 rounded-2xl text-sm ${mine ? 'bg-accent text-white rounded-br-sm' : 'bg-surface-2 text-ink rounded-bl-sm'}`}>
-                {m.is_anonymous && !mine && <p className="text-[10px] text-ink-3 mb-1">Anonymous</p>}
+                {!!m.is_anonymous && !mine && <p className="text-[10px] text-ink-3 mb-1">Anonymous</p>}
                 <p>{m.content}</p>
                 <p className={`text-[10px] mt-1 ${mine ? 'text-accent-ink' : 'text-ink-3'}`}>{formatTime(m.timestamp)}</p>
               </div>
@@ -77,12 +80,12 @@ export default function Kites() {
         <div ref={bottomRef} />
       </div>
       <form onSubmit={send} className="px-4 py-3 border-t border-line flex gap-2 items-center">
-        <button type="button" onClick={() => setIsAnon(p => !p)} title={isAnon ? 'Anonymous mode on' : 'Anonymous mode off'}
+        {!active.is_anonymous_thread && <button type="button" onClick={() => setIsAnon(p => !p)} title={isAnon ? 'Anonymous mode on' : 'Anonymous mode off'}
           aria-label={isAnon ? 'Disable anonymous mode' : 'Enable anonymous mode'} aria-pressed={isAnon}
           className={`p-2 rounded-xl transition-colors ${isAnon ? 'bg-surface-3 text-white' : 'text-ink-3 hover:bg-surface-3'}`}>
           {isAnon ? <EyeOff size={15} /> : <Eye size={15} />}
-        </button>
-        <input value={newMsg} onChange={e => setNewMsg(e.target.value)} placeholder={isAnon ? 'Message anonymously…' : 'Type a message…'}
+        </button>}
+        <input value={newMsg} onChange={e => setNewMsg(e.target.value)} placeholder={isAnon && !active.is_anonymous_thread ? 'Message anonymously…' : 'Type a message…'}
           aria-label="Message"
           className="flex-1 bg-surface-2 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent" />
         <button type="submit" disabled={sending || !newMsg.trim()} aria-label="Send message"

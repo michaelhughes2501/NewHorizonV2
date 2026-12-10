@@ -189,3 +189,112 @@ test("every module works on Postgres", async () => {
   assert.equal((await call("GET", "/api/auth/me", A)).status, 401);
 });
 
+
+// Each call registers from its own forwarded IP, so it never hits the
+// per-IP sign-up limit (3 an hour).
+let nextIp = 10;
+async function register(username: string) {
+  const res = await fetch(`${base}/api/auth/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": `10.9.9.${nextIp++}` },
+    body: JSON.stringify({ username, email: `${username}@example.com`, password: `password-${username}` }),
+  });
+  const data: any = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  return { id: data.user.id as string, token: data.token as string };
+}
+
+test("only the mentor or mentee can change a mentorship", async () => {
+  const mentor = await register("mentor1");
+  const mentee = await register("mentee1");
+  const stranger = await register("stranger1");
+  await ok("PUT", "/api/users/mentor-status", mentor.token);
+  await ok("POST", `/api/mentorships/request/${mentor.id}`, mentee.token);
+  const [m] = await ok("GET", "/api/mentorships", mentor.token);
+
+  // Someone outside the mentorship gets the same 404 as for a missing one.
+  assert.equal((await call("PUT", `/api/mentorships/${m.id}`, stranger.token, { status: "active" })).status, 404);
+  assert.equal((await call("PUT", "/api/mentorships/missing", mentor.token, { status: "active" })).status, 404);
+  // The mentee can't accept their own request, and nobody can set a made-up status.
+  assert.equal((await call("PUT", `/api/mentorships/${m.id}`, mentee.token, { status: "active" })).status, 403);
+  assert.equal((await call("PUT", `/api/mentorships/${m.id}`, mentor.token, { status: "hacked" })).status, 403);
+  assert.equal((await ok("GET", "/api/mentorships", mentor.token))[0].status, "pending");
+
+  await ok("PUT", `/api/mentorships/${m.id}`, mentor.token, { status: "active" });
+  // A request can't be answered twice, but either side can complete an active one.
+  assert.equal((await call("PUT", `/api/mentorships/${m.id}`, mentor.token, { status: "declined" })).status, 403);
+  await ok("PUT", `/api/mentorships/${m.id}`, mentee.token, { status: "completed" });
+  assert.equal((await ok("GET", "/api/mentorships", mentee.token))[0].status, "completed");
+});
+
+test("anonymous posts and kites never reveal their author", async () => {
+  const author = await register("anonauthor");
+  const reader = await register("anonreader");
+  const leaks = (data: unknown) => {
+    const json = JSON.stringify(data);
+    return json.includes(author.id) || json.includes("anonauthor");
+  };
+
+  // Group messages: hidden from everyone, flagged as yours for the author.
+  const g = await ok("POST", "/api/groups", reader.token, { name: "Quiet", description: "d" });
+  await ok("POST", `/api/groups/${g.id}/join`, author.token);
+  await ok("POST", `/api/groups/${g.id}/messages`, author.token, { content: "anon hello", is_anonymous: true });
+  await ok("POST", `/api/groups/${g.id}/messages`, author.token, { content: "named hello" });
+  const seen = await ok("GET", `/api/groups/${g.id}/messages`, reader.token);
+  assert.ok(!leaks(seen.filter((m: any) => m.content === "anon hello")));
+  assert.equal(seen.find((m: any) => m.content === "anon hello").sender_name, "Anonymous");
+  assert.equal(seen.find((m: any) => m.content === "named hello").sender_name, "anonauthor");
+  const own = await ok("GET", `/api/groups/${g.id}/messages`, author.token);
+  assert.ok(own.every((m: any) => m.is_mine === true));
+  assert.equal(own.find((m: any) => m.content === "anon hello").sender_id, null);
+
+  // Forum threads, replies and success stories.
+  const t = await ok("POST", "/api/threads", author.token, { title: "Anon T", content: "c", category: "anon-test", is_anonymous: true });
+  await ok("POST", `/api/threads/${t.id}/replies`, author.token, { content: "anon reply", is_anonymous: true });
+  assert.ok(!leaks(await ok("GET", "/api/threads?category=anon-test", reader.token)));
+  assert.ok(!leaks(await ok("GET", `/api/threads/${t.id}/replies`, reader.token)));
+  await ok("POST", "/api/success-stories", author.token, { title: "Anon S", content: "s", is_anonymous: true });
+  const stories = await ok("GET", "/api/success-stories", reader.token);
+  assert.ok(!leaks(stories.filter((s: any) => s.title === "Anon S")));
+
+  // Kites: the reader gets an anonymous conversation and can reply without
+  // ever seeing who sent it.
+  await ok("POST", "/api/kites", author.token, { receiverId: reader.id, content: "you're doing great", is_anonymous: true });
+  const convos = await ok("GET", "/api/kites/conversations", reader.token);
+  assert.equal(convos.length, 1);
+  assert.ok(!leaks(convos), JSON.stringify(convos));
+  assert.equal(convos[0].other_user_name, "Anonymous");
+  assert.equal(convos[0].is_anonymous_thread, true);
+  assert.equal(convos[0].unread, 1);
+  const key = convos[0].other_user_id as string;
+  assert.match(key, /^anon:/);
+  const thread = await ok("GET", `/api/kites/thread/${encodeURIComponent(key)}`, reader.token);
+  assert.ok(!leaks(thread), JSON.stringify(thread));
+  assert.deepEqual(thread.map((k: any) => k.content), ["you're doing great"]);
+  assert.equal((await ok("GET", "/api/kites/conversations", reader.token))[0].unread, 0);
+  // The real thread with the author holds nothing anonymous.
+  assert.deepEqual(await ok("GET", `/api/kites/thread/${author.id}`, reader.token), []);
+
+  await ok("POST", "/api/kites", reader.token, { receiverId: key, content: "thank you" });
+  const replyThread = await ok("GET", `/api/kites/thread/${encodeURIComponent(key)}`, reader.token);
+  assert.deepEqual(replyThread.map((k: any) => [k.content, k.is_mine]), [["you're doing great", false], ["thank you", true]]);
+  assert.ok(!leaks(replyThread));
+  // A named kite later opens a separate, named conversation.
+  await ok("POST", "/api/kites", author.token, { receiverId: reader.id, content: "it's me" });
+  const both = await ok("GET", "/api/kites/conversations", reader.token);
+  assert.deepEqual(both.map((c: any) => c.other_user_name).sort(), ["Anonymous", "anonauthor"]);
+  assert.ok(!leaks(await ok("GET", `/api/kites/thread/${encodeURIComponent(key)}`, reader.token)));
+  assert.deepEqual((await ok("GET", `/api/kites/thread/${author.id}`, reader.token)).map((k: any) => k.content), ["it's me"]);
+
+  // The author sees the whole exchange with the reader, by name.
+  const authorThread = await ok("GET", `/api/kites/thread/${reader.id}`, author.token);
+  assert.deepEqual(authorThread.map((k: any) => k.content), ["you're doing great", "thank you", "it's me"]);
+  const authorConvos = await ok("GET", "/api/kites/conversations", author.token);
+  assert.equal(authorConvos.length, 1);
+  assert.equal(authorConvos[0].other_user_name, "anonreader");
+
+  // Nobody else can use the key, and unknown targets are refused.
+  assert.equal((await call("GET", `/api/kites/thread/${encodeURIComponent(key)}`, author.token)).status, 404);
+  assert.equal((await call("POST", "/api/kites", author.token, { receiverId: key, content: "x" })).status, 404);
+  assert.equal((await call("POST", "/api/kites", author.token, { receiverId: "no-such-user", content: "x" })).status, 404);
+});

@@ -297,6 +297,16 @@ async function startServer() {
     res.json(matches);
   });
 
+  // ─── Anonymous content ────────────────────────────────────────────────────────
+  // An anonymous post never leaves the API with its author's id or username,
+  // not even to the author. `is_mine` tells the client which posts are yours.
+  const ANON_COLOR = "#6B7280";
+  const maskAuthor = (row: any, idKey: string, nameKey: string, viewerId: string) => {
+    const is_mine = row[idKey] === viewerId;
+    if (!row.is_anonymous) return { ...row, is_mine };
+    return { ...row, [idKey]: null, [nameKey]: "Anonymous", avatar_color: ANON_COLOR, is_mine };
+  };
+
   // ─── Groups (Feature 2) ───────────────────────────────────────────────────────
   app.get("/api/groups", requireAuth, async (_req, res) => {
     const groups = (await db.all(`
@@ -339,11 +349,7 @@ async function startServer() {
       WHERE gm.group_id = ?
       ORDER BY gm.timestamp ASC LIMIT 100
     `, [req.params.id]));
-    res.json(msgs.map((m: any) => ({
-      ...m,
-      sender_name: m.is_anonymous ? "Anonymous" : m.sender_name,
-      avatar_color: m.is_anonymous ? "#6B7280" : m.avatar_color,
-    })));
+    res.json(msgs.map((m: any) => maskAuthor(m, "sender_id", "sender_name", req.userId)));
   });
 
   app.post("/api/groups/:id/messages", requireAuth, rateLimit("message"), moderateField("content"), async (req: any, res) => {
@@ -354,44 +360,109 @@ async function startServer() {
   });
 
   // ─── Kites / DMs (Feature 5) ──────────────────────────────────────────────────
+  // kites.is_anonymous: 0 = a normal kite; 1 = sent anonymously; 2 = the
+  // receiver's reply inside an anonymous conversation. The receiver of an
+  // anonymous kite sees it in its own conversation, keyed "anon:<first kite id>",
+  // so neither the sender's id nor their name ever reaches them. The anonymous
+  // sender sees the whole exchange in their normal conversation with the receiver.
+  const KITE_ANON = 1;
+  const KITE_ANON_REPLY = 2;
+  const anonKey = (kiteId: string) => `anon:${kiteId}`;
+
+  // Which conversation a kite belongs to, as the viewer sees it.
+  const isAnonForViewer = (k: any, viewerId: string) =>
+    (k.receiver_id === viewerId && k.is_anonymous === KITE_ANON) ||
+    (k.sender_id === viewerId && k.is_anonymous === KITE_ANON_REPLY);
+
+  // The stable key of each anonymous conversation the viewer received, by sender.
+  async function anonKeysFor(viewerId: string): Promise<Map<string, string>> {
+    const rows = (await db.all(`
+      SELECT DISTINCT ON (sender_id) sender_id, id
+      FROM kites WHERE receiver_id = ? AND is_anonymous = ?
+      ORDER BY sender_id, "timestamp", id
+    `, [viewerId, KITE_ANON])) as any[];
+    return new Map(rows.map((r) => [r.sender_id, anonKey(r.id)]));
+  }
+
+  // Resolve "anon:<kite id>" to the hidden sender, only for that kite's receiver.
+  async function anonSender(key: string, viewerId: string): Promise<string | null> {
+    if (!key.startsWith("anon:")) return null;
+    const k = (await db.get("SELECT sender_id FROM kites WHERE id = ? AND receiver_id = ? AND is_anonymous = ?", [key.slice(5), viewerId, KITE_ANON])) as any;
+    return k?.sender_id ?? null;
+  }
+
   app.get("/api/kites/conversations", requireAuth, async (req: any, res) => {
-    // Latest kite per conversation partner (Postgres DISTINCT ON replaces
-    // SQLite's bare-column MAX() trick).
-    const convos = (await db.all(`
-      SELECT u.id as other_user_id, u.username as other_user_name, u.avatar_color,
-             k.content as last_message, k.timestamp as last_message_time,
-             k.sender_id,
-             (SELECT COUNT(*) FROM kites WHERE receiver_id = ? AND sender_id = u.id AND is_read = 0) as unread
-      FROM (
-        SELECT DISTINCT ON (other_id) *
-        FROM (
-          SELECT kites.*, CASE WHEN sender_id = ? THEN receiver_id ELSE sender_id END AS other_id
-          FROM kites WHERE sender_id = ? OR receiver_id = ?
-        ) mine
-        ORDER BY other_id, timestamp DESC
-      ) k
-      JOIN users u ON u.id = k.other_id
-      ORDER BY k.timestamp DESC
-    `, [req.userId, req.userId, req.userId, req.userId]));
-    res.json(convos);
+    const me = req.userId;
+    const kites = (await db.all(`
+      SELECT k.*, u.username AS other_name, u.avatar_color AS other_avatar
+      FROM kites k
+      JOIN users u ON u.id = CASE WHEN k.sender_id = ? THEN k.receiver_id ELSE k.sender_id END
+      WHERE k.sender_id = ? OR k.receiver_id = ?
+      ORDER BY k."timestamp" DESC
+    `, [me, me, me])) as any[];
+    const keys = await anonKeysFor(me);
+    const convos = new Map<string, any>();
+    for (const k of kites) {
+      const otherId = k.sender_id === me ? k.receiver_id : k.sender_id;
+      const anon = isAnonForViewer(k, me);
+      const key = anon ? keys.get(otherId) : otherId;
+      if (!key) continue;
+      let c = convos.get(key);
+      if (!c) {
+        // Rows arrive newest first, so the first kite seen is the latest.
+        c = anon
+          ? { other_user_id: key, other_user_name: "Anonymous", avatar_color: ANON_COLOR, is_anonymous_thread: true }
+          : { other_user_id: otherId, other_user_name: k.other_name, avatar_color: k.other_avatar, is_anonymous_thread: false };
+        Object.assign(c, { last_message: k.content, last_message_time: k.timestamp, unread: 0 });
+        convos.set(key, c);
+      }
+      if (k.receiver_id === me && k.is_read === 0) c.unread++;
+    }
+    res.json([...convos.values()]);
   });
 
   app.get("/api/kites/thread/:otherId", requireAuth, async (req: any, res) => {
-    const msgs = (await db.all(`
-      SELECT k.*, u.username as sender_name, u.avatar_color
+    const me = req.userId;
+    const hidden = await anonSender(req.params.otherId, me);
+    if (req.params.otherId.startsWith("anon:") && !hidden) return res.status(404).json({ error: "Not found" });
+    const otherId = hidden ?? req.params.otherId;
+    const rows = (await db.all(`
+      SELECT k.*, u.username AS sender_name, u.avatar_color
       FROM kites k JOIN users u ON k.sender_id = u.id
       WHERE (k.sender_id = ? AND k.receiver_id = ?) OR (k.sender_id = ? AND k.receiver_id = ?)
-      ORDER BY k.timestamp ASC
-    `, [req.userId, req.params.otherId, req.params.otherId, req.userId]));
-    (await db.run("UPDATE kites SET is_read = 1 WHERE receiver_id = ? AND sender_id = ?", [req.userId, req.params.otherId]));
-    res.json(msgs);
+      ORDER BY k."timestamp" ASC
+    `, [me, otherId, otherId, me])) as any[];
+    const inThread = rows.filter((k) => isAnonForViewer(k, me) === !!hidden);
+    const unreadIds = inThread.filter((k) => k.receiver_id === me && k.is_read === 0).map((k) => k.id);
+    for (const id of unreadIds) await db.run("UPDATE kites SET is_read = 1 WHERE id = ?", [id]);
+    res.json(inThread.map((k) => {
+      const is_mine = k.sender_id === me;
+      // is_anonymous here means "shown to you as Anonymous".
+      if (hidden) {
+        return is_mine
+          ? { ...k, sender_id: null, receiver_id: null, is_anonymous: 0, is_mine }
+          : { ...k, sender_id: null, receiver_id: null, sender_name: "Anonymous", avatar_color: ANON_COLOR, is_anonymous: 1, is_mine };
+      }
+      return { ...k, is_anonymous: k.is_anonymous === KITE_ANON ? 1 : 0, is_mine };
+    }));
   });
 
   app.post("/api/kites", requireAuth, rateLimit("message"), moderateField("content"), async (req: any, res) => {
     const { receiverId, content, is_anonymous } = req.body;
-    const id = crypto.randomUUID();
-    (await db.run("INSERT INTO kites (id, sender_id, receiver_id, content, is_anonymous) VALUES (?, ?, ?, ?, ?)", [id, req.userId, receiverId, content, is_anonymous ? 1 : 0]));
+    if (typeof receiverId !== "string" || !receiverId) return res.status(400).json({ error: "receiverId is required" });
     const sender = (await db.get("SELECT username FROM users WHERE id = ?", [req.userId])) as any;
+    const id = crypto.randomUUID();
+    // Replying inside an anonymous conversation: deliver to the hidden sender.
+    const hidden = await anonSender(receiverId, req.userId);
+    if (receiverId.startsWith("anon:")) {
+      if (!hidden) return res.status(404).json({ error: "Conversation not found" });
+      (await db.run("INSERT INTO kites (id, sender_id, receiver_id, content, is_anonymous) VALUES (?, ?, ?, ?, ?)", [id, req.userId, hidden, content, KITE_ANON_REPLY]));
+      (await db.run("INSERT INTO notifications (id, user_id, type, content, link) VALUES (?, ?, ?, ?, ?)", [crypto.randomUUID(), hidden, "kite", `${sender.username} replied to your anonymous kite.`, "kites"]));
+      return res.json({ success: true, id });
+    }
+    const receiver = await db.get("SELECT id FROM users WHERE id = ?", [receiverId]);
+    if (!receiver) return res.status(404).json({ error: "That member doesn't exist" });
+    (await db.run("INSERT INTO kites (id, sender_id, receiver_id, content, is_anonymous) VALUES (?, ?, ?, ?, ?)", [id, req.userId, receiverId, content, is_anonymous ? KITE_ANON : 0]));
     (await db.run("INSERT INTO notifications (id, user_id, type, content, link) VALUES (?, ?, ?, ?, ?)", [crypto.randomUUID(), receiverId, "kite", `${is_anonymous ? "Someone" : sender.username} sent you a kite.`, "kites"]));
     res.json({ success: true, id });
   });
@@ -405,11 +476,7 @@ async function startServer() {
     } else {
       rows = (await db.all(`SELECT t.*, u.username as author_name, u.avatar_color, (SELECT COUNT(*) FROM replies WHERE thread_id = t.id) as reply_count FROM threads t JOIN users u ON t.author_id = u.id WHERE t.is_flagged = 0 ORDER BY t.created_at DESC`));
     }
-    res.json(rows.map((r: any) => ({
-      ...r,
-      author_name: r.is_anonymous ? "Anonymous" : r.author_name,
-      avatar_color: r.is_anonymous ? "#6B7280" : r.avatar_color,
-    })));
+    res.json(rows.map((r: any) => maskAuthor(r, "author_id", "author_name", req.userId)));
   });
 
   app.post("/api/threads", requireAuth, rateLimit("post"), moderateField("content"), async (req: any, res) => {
@@ -420,13 +487,9 @@ async function startServer() {
     res.json({ success: true, id });
   });
 
-  app.get("/api/threads/:id/replies", requireAuth, async (_req, res) => {
-    const replies = (await db.all(`SELECT r.*, u.username as author_name, u.avatar_color FROM replies r JOIN users u ON r.author_id = u.id WHERE r.thread_id = ? AND r.is_flagged = 0 ORDER BY r.created_at ASC`, [_req.params.id]));
-    res.json(replies.map((r: any) => ({
-      ...r,
-      author_name: r.is_anonymous ? "Anonymous" : r.author_name,
-      avatar_color: r.is_anonymous ? "#6B7280" : r.avatar_color,
-    })));
+  app.get("/api/threads/:id/replies", requireAuth, async (req: any, res) => {
+    const replies = (await db.all(`SELECT r.*, u.username as author_name, u.avatar_color FROM replies r JOIN users u ON r.author_id = u.id WHERE r.thread_id = ? AND r.is_flagged = 0 ORDER BY r.created_at ASC`, [req.params.id]));
+    res.json(replies.map((r: any) => maskAuthor(r, "author_id", "author_name", req.userId)));
   });
 
   app.post("/api/threads/:id/replies", requireAuth, rateLimit("post"), moderateField("content"), async (req: any, res) => {
@@ -483,16 +546,13 @@ async function startServer() {
   });
 
   // ─── Success Stories (Feature 25) ─────────────────────────────────────────────
-  app.get("/api/success-stories", requireAuth, async (_req, res) => {
+  app.get("/api/success-stories", requireAuth, async (req: any, res) => {
     const stories = (await db.all(`
       SELECT s.*, u.username as author_name, u.avatar_color
       FROM success_stories s JOIN users u ON s.user_id = u.id
       ORDER BY s.upvotes DESC, s.created_at DESC
     `));
-    res.json(stories.map((s: any) => ({
-      ...s,
-      author_name: s.is_anonymous ? "Anonymous" : s.author_name,
-    })));
+    res.json(stories.map((s: any) => maskAuthor(s, "user_id", "author_name", req.userId)));
   });
 
   app.post("/api/success-stories", requireAuth, async (req: any, res) => {
@@ -618,7 +678,13 @@ async function startServer() {
   app.put("/api/mentorships/:id", requireAuth, async (req: any, res) => {
     const { status } = req.body;
     const m = (await db.get("SELECT * FROM mentorships WHERE id = ?", [req.params.id])) as any;
-    if (!m) return res.status(404).json({ error: "Not found" });
+    // Same 404 for "missing" and "not yours", so ids can't be probed.
+    if (!m || (m.mentor_id !== req.userId && m.mentee_id !== req.userId)) return res.status(404).json({ error: "Not found" });
+    // Only the mentor answers a request; either side can complete an active one.
+    const allowed =
+      (req.userId === m.mentor_id && m.status === "pending" && (status === "active" || status === "declined")) ||
+      (m.status === "active" && status === "completed");
+    if (!allowed) return res.status(403).json({ error: "You can't make that change to this mentorship." });
     (await db.run("UPDATE mentorships SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [status, req.params.id]));
     if (status === 'active') await awardAchievement(m.mentee_id, "mentored", "Found a Mentor");
     res.json({ success: true });
