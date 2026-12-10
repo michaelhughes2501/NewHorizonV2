@@ -9,6 +9,8 @@ import fs from "fs";
 import { sanitise, isValidEmail, checkRate, moderate, type RateAction } from "./src/server-security.ts";
 import { resolveRuntimeMode, shouldExposeResetToken, forgotPasswordResponse } from "./src/server-runtime.ts";
 import { createDb, isUniqueViolation } from "./src/db.ts";
+import { createStorage } from "./src/storage.ts";
+import { registerDocumentRoutes, hasStorageColumns, removeMemberFiles } from "./src/documents.ts";
 
 // Load .env (README: `cp .env.example .env`). Real environment variables win.
 loadDotenv({ quiet: true });
@@ -23,6 +25,18 @@ const db = await createDb(process.env, resolveRuntimeMode() === "production");
 // Sessions created before expiry existed get the same 14-day lifetime from creation.
 await db.run("UPDATE sessions SET expires_at = created_at + interval '14 days' WHERE expires_at IS NULL");
 await db.run("DELETE FROM sessions WHERE expires_at <= now()");
+
+// ─── Vault File Storage ───────────────────────────────────────────────────────
+// S3-compatible object storage when AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID,
+// AWS_SECRET_ACCESS_KEY, AWS_REGION and STORAGE_BUCKET are set (src/storage.ts).
+// Without them, Vault files stay in documents.file_data as before.
+const storage = createStorage(process.env);
+const STORAGE_COLUMNS = await hasStorageColumns(db);
+if (storage && !STORAGE_COLUMNS) {
+  console.error("⚠️  Object storage is configured but documents.storage_key is missing. Run `npm run migrate`. Until then Vault files stay in the database.");
+} else if (!storage && resolveRuntimeMode() === "production") {
+  console.warn("⚠️  Object storage is not configured (AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, STORAGE_BUCKET). Vault files are stored in the database.");
+}
 
 // ─── Password Hashing ─────────────────────────────────────────────────────────
 const hashPassword = (password: string): string => {
@@ -85,7 +99,7 @@ async function startServer() {
   app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS ?? 1));
 
   app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
-  // Vault uploads carry base64 files, so only that route gets a large body.
+  // Vault uploads carry base64 files (up to 10 MB of file), so only that route gets a large body.
   app.use("/api/documents", express.json({ limit: "15mb" }));
   app.use(express.json({ limit: "1mb" }));
 
@@ -120,7 +134,14 @@ async function startServer() {
       }
       return v;
     };
-    if (req.body && typeof req.body === "object") walk(req.body);
+    if (req.body && typeof req.body === "object") {
+      // A Vault upload's file_data is base64, checked by src/documents.ts. The
+      // text sanitiser would cut it at 50,000 characters and could strip parts
+      // of it (for example "onAB=" looks like an event handler), so it skips it.
+      const fileData = String(req.path || "").startsWith("/api/documents") ? req.body.file_data : undefined;
+      walk(req.body);
+      if (typeof fileData === "string") req.body.file_data = fileData;
+    }
     next();
   };
   app.use(sanitiseBody);
@@ -715,21 +736,14 @@ async function startServer() {
   });
 
   // ─── Vault / Documents ────────────────────────────────────────────────────────
-  app.get("/api/documents", requireAuth, async (req: any, res) => {
-    res.json((await db.all("SELECT id, title, category, file_name, file_type, created_at FROM documents WHERE user_id = ?", [req.userId])));
-  });
-
-  app.post("/api/documents", requireAuth, async (req: any, res) => {
-    const { title, category, file_name, file_type, file_data } = req.body;
-    const id = crypto.randomUUID();
-    (await db.run("INSERT INTO documents (id, user_id, title, category, file_name, file_type, file_data) VALUES (?, ?, ?, ?, ?, ?, ?)", [id, req.userId, title, category || 'general', file_name || null, file_type || null, file_data || null]));
-    await awardAchievement(req.userId, "vault_user", "Stored First Document");
-    res.json({ success: true, id });
-  });
-
-  app.delete("/api/documents/:id", requireAuth, async (req: any, res) => {
-    (await db.run("DELETE FROM documents WHERE id = ? AND user_id = ?", [req.params.id, req.userId]));
-    res.json({ success: true });
+  // GET/POST /api/documents, GET /api/documents/:id/file, DELETE /api/documents/:id
+  registerDocumentRoutes(app, {
+    db,
+    storage,
+    storageColumns: STORAGE_COLUMNS,
+    requireAuth,
+    uploadLimit: rateLimit("write"),
+    onUpload: (userId) => awardAchievement(userId, "vault_user", "Stored First Document"),
   });
 
   // ─── Housing ──────────────────────────────────────────────────────────────────
@@ -804,6 +818,8 @@ async function startServer() {
   });
 
   app.delete("/api/admin/users/:id", requireAuth, requireRole(["super_admin"]), async (req: any, res) => {
+    // Their documents go with the row (ON DELETE CASCADE); their stored files go first.
+    await removeMemberFiles(db, storage, STORAGE_COLUMNS, req.params.id);
     (await db.run("DELETE FROM users WHERE id = ?", [req.params.id]));
     res.json({ success: true });
   });

@@ -154,7 +154,14 @@ UPDATE users SET role = 'super_admin', is_admin = 1 WHERE username = 'YOUR_USERN
 3. To bring over an old `data/app.db`: `npm i --no-save better-sqlite3`, then `npm run import:sqlite -- data/app.db`. Run it on a Neon branch first.
 4. `npm test` runs the whole API against an in-memory Postgres, so it needs no database server.
 
-Vault files still live in `documents.file_data`. Moving them to object storage is the next step.
+### Vault files in object storage
+
+Set `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and `STORAGE_BUCKET` (from Neon Console > Connect > Storage, or any S3-compatible bucket) and new Vault uploads go to the bucket under `documents/<user id>/<document id>`; the row keeps only `storage_key` and `file_size` (`src/storage.ts`, `src/documents.ts`). Without them, files stay in `documents.file_data` as before, and production logs one warning.
+
+- Run `npm run migrate` first: `migrations/002_document_storage.sql` adds the two columns. Until it runs, the server keeps files in the database.
+- Files are served only through `GET /api/documents/:id/file` after the owner check; the bucket is never public. Deleting a document deletes its object.
+- Uploads are checked on the server: PDF, PNG, JPEG, WEBP, GIF, HEIC, Word or plain text, up to 10 MB, and the file's first bytes must match its type.
+- Older rows keep working from `file_data`. To move them into the bucket: `npm run storage:copy-documents` (dry run, changes nothing), then `-- --apply` (uploads, checks each copy, sets `storage_key`, keeps `file_data`), then `-- --apply --clear` (clears `file_data` once each stored copy checks out). Safe to re-run. Try it on a Neon branch first.
 
 Then refresh the app — you'll see the Admin Panel in the sidebar.
 
