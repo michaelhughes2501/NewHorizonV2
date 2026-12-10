@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Send, ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { Send, ArrowLeft, Eye, EyeOff, Ban } from 'lucide-react';
 import { useAuth } from '../AuthContext';
 import { AvatarBubble } from './ui/AvatarBubble';
 import { usePoll } from '../hooks/usePoll';
@@ -12,12 +12,15 @@ export default function Kites() {
   const [newMsg, setNewMsg] = useState('');
   const [isAnon, setIsAnon] = useState(false);
   const [sending, setSending] = useState(false);
+  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [sendError, setSendError] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
 
   // Refresh conversations every 10s, only while this tab is visible.
   usePoll(() => fetchConvos(), 10000, !!token);
 
   useEffect(() => {
+    setConfirmBlock(false); setSendError('');
     if (active) { fetchThread(active.other_user_id); }
   }, [active]);
 
@@ -36,14 +39,27 @@ export default function Kites() {
     if (!newMsg.trim() || !active) return;
     setSending(true);
     try {
-      await fetch('/api/kites', {
+      const r = await fetch('/api/kites', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ receiverId: active.other_user_id, content: newMsg, is_anonymous: isAnon && !active.is_anonymous_thread })
       });
-      setNewMsg('');
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        setSendError(d.error || "Your kite wasn't sent. Try again.");
+        return;
+      }
+      setSendError(''); setNewMsg('');
       fetchThread(active.other_user_id);
       fetchConvos();
     } finally { setSending(false); }
+  };
+
+  // Works for anonymous conversations too: the server resolves the hidden sender.
+  const block = async () => {
+    if (!active) return;
+    const r = await fetch(`/api/block/${encodeURIComponent(active.other_user_id)}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    if (r.ok) { setActive(null); fetchConvos(); }
+    else setSendError("Couldn't block this member. Try again.");
   };
 
   const formatTime = (ts: string) => {
@@ -62,7 +78,18 @@ export default function Kites() {
           <span className="font-semibold text-ink">{active.other_user_name}</span>
           {active.is_anonymous_thread && <p className="text-xs text-ink-3">They chose to stay anonymous. Your replies show your name.</p>}
         </div>
+        <button onClick={() => setConfirmBlock(p => !p)} aria-label={`Block ${active.other_user_name}`} aria-expanded={confirmBlock} title="Block"
+          className="ml-auto shrink-0 p-2 rounded-xl text-ink-3 hover:bg-surface-3 hover:text-ink transition-colors">
+          <Ban size={16} />
+        </button>
       </div>
+      {confirmBlock && (
+        <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-line bg-surface-2">
+          <p className="flex-1 min-w-40 text-xs text-ink-2">Block {active.is_anonymous_thread ? 'this sender' : active.other_user_name}? Neither of you can message the other.</p>
+          <button onClick={block} className="px-3 py-1.5 rounded-lg bg-red-500/15 text-red-300 text-xs font-semibold hover:bg-red-500/25 transition-colors">Block</button>
+          <button onClick={() => setConfirmBlock(false)} className="px-3 py-1.5 rounded-lg border border-line text-xs font-semibold hover:bg-surface-3 transition-colors">Cancel</button>
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto p-5 space-y-3">
         {messages.map(m => {
           const mine = !!m.is_mine;
@@ -79,6 +106,7 @@ export default function Kites() {
         })}
         <div ref={bottomRef} />
       </div>
+      {sendError && <p role="alert" className="px-5 py-2 text-xs text-red-300 border-t border-line">{sendError}</p>}
       <form onSubmit={send} className="px-4 py-3 border-t border-line flex gap-2 items-center">
         {!active.is_anonymous_thread && <button type="button" onClick={() => setIsAnon(p => !p)} title={isAnon ? 'Anonymous mode on' : 'Anonymous mode off'}
           aria-label={isAnon ? 'Disable anonymous mode' : 'Enable anonymous mode'} aria-pressed={isAnon}

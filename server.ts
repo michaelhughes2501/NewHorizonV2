@@ -6,7 +6,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import crypto from "crypto";
 import fs from "fs";
-import { sanitise, isValidEmail, checkRate, moderate, type RateAction } from "./src/server-security.ts";
+import { sanitise, isValidEmail, checkRate, moderate, adminRefusal, effectiveRole, ROLE_RANK, type RateAction } from "./src/server-security.ts";
 import { resolveRuntimeMode, shouldExposeResetToken, forgotPasswordResponse } from "./src/server-runtime.ts";
 import { createDb, isUniqueViolation } from "./src/db.ts";
 
@@ -162,8 +162,7 @@ async function startServer() {
 
   const requireRole = (roles: string[]) => async (req: any, res: any, next: any) => {
     const user = (await db.get("SELECT role, is_admin FROM users WHERE id = ?", [req.userId])) as any;
-    const effectiveRole = user?.is_admin === 1 ? "super_admin" : (user?.role || "user");
-    if (!roles.includes(effectiveRole)) return res.status(403).json({ error: "Forbidden" });
+    if (!roles.includes(effectiveRole(user))) return res.status(403).json({ error: "Forbidden" });
     next();
   };
 
@@ -307,17 +306,42 @@ async function startServer() {
     return { ...row, [idKey]: null, [nameKey]: "Anonymous", avatar_color: ANON_COLOR, is_mine };
   };
 
+  // ─── Blocking ─────────────────────────────────────────────────────────────────
+  // A block works both ways: neither person can message, kite or request
+  // mentorship from the other.
+  const isBlocked = async (a: string, b: string) => !!(await db.get(
+    "SELECT 1 FROM blocked_users WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+    [a, b, b, a]));
+
   // ─── Groups (Feature 2) ───────────────────────────────────────────────────────
-  app.get("/api/groups", requireAuth, async (_req, res) => {
+  // Private groups are invisible and closed to non-members. Members join a
+  // private group only when its creator invites them by username.
+  const isMember = async (groupId: string, userId: string) =>
+    !!(await db.get("SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?", [groupId, userId]));
+
+  // A group the viewer may read and post in: any public group, or a private
+  // one they belong to. Private groups answer 404 to outsiders, so their
+  // existence isn't revealed.
+  async function openGroup(groupId: string, userId: string) {
+    const g = (await db.get("SELECT id, name, created_by, is_private FROM groups WHERE id = ?", [groupId])) as any;
+    if (!g) return null;
+    if (g.is_private && !(await isMember(groupId, userId))) return null;
+    return g;
+  }
+
+  app.get("/api/groups", requireAuth, async (req: any, res) => {
     const groups = (await db.all(`
       SELECT g.*, COUNT(gm.user_id) as member_count,
-             u.username as creator_name
+             u.username as creator_name,
+             EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?) as is_member
       FROM groups g
       LEFT JOIN group_members gm ON gm.group_id = g.id
       JOIN users u ON u.id = g.created_by
       GROUP BY g.id, u.username ORDER BY g.created_at DESC
-    `));
-    res.json(groups);
+    `, [req.userId])) as any[];
+    res.json(groups
+      .filter((g) => !g.is_private || g.is_member)
+      .map((g) => ({ ...g, is_member: !!g.is_member, is_owner: g.created_by === req.userId })));
   });
 
   app.post("/api/groups", requireAuth, async (req: any, res) => {
@@ -329,10 +353,35 @@ async function startServer() {
   });
 
   app.post("/api/groups/:id/join", requireAuth, async (req: any, res) => {
+    const g = (await db.get("SELECT is_private FROM groups WHERE id = ?", [req.params.id])) as any;
+    if (!g || (g.is_private && !(await isMember(req.params.id, req.userId)))) {
+      return res.status(404).json({ error: "Group not found" });
+    }
     try {
       (await db.run("INSERT INTO group_members (group_id, user_id) VALUES (?, ?)", [req.params.id, req.userId]));
       await awardAchievement(req.userId, "community", "Joined a Community Group");
-    } catch (_) {}
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e; // already a member
+    }
+    res.json({ success: true });
+  });
+
+  // The creator of a private group adds members by username.
+  app.post("/api/groups/:id/invite", requireAuth, rateLimit("write"), async (req: any, res) => {
+    const g = (await db.get("SELECT id, name, created_by, is_private FROM groups WHERE id = ?", [req.params.id])) as any;
+    if (!g || (g.is_private && !(await isMember(g.id, req.userId)))) return res.status(404).json({ error: "Group not found" });
+    if (g.created_by !== req.userId) return res.status(403).json({ error: "Only the group's creator can invite people." });
+    const username = String(req.body?.username ?? "").trim();
+    const invitee = username ? ((await db.get("SELECT id FROM users WHERE lower(username) = lower(?)", [username])) as any) : null;
+    // Same answer for "no such member" and "they blocked you", so blocks stay private.
+    if (!invitee || (await isBlocked(req.userId, invitee.id))) return res.status(404).json({ error: "No member with that username." });
+    try {
+      (await db.run("INSERT INTO group_members (group_id, user_id) VALUES (?, ?)", [g.id, invitee.id]));
+    } catch (e) {
+      if (isUniqueViolation(e)) return res.json({ success: true, already_member: true });
+      throw e;
+    }
+    (await db.run("INSERT INTO notifications (id, user_id, type, content, link) VALUES (?, ?, ?, ?, ?)", [crypto.randomUUID(), invitee.id, "group", `You were added to the group "${g.name}".`, "groups"]));
     res.json({ success: true });
   });
 
@@ -342,17 +391,21 @@ async function startServer() {
   });
 
   app.get("/api/groups/:id/messages", requireAuth, async (req: any, res) => {
+    if (!(await openGroup(req.params.id, req.userId))) return res.status(404).json({ error: "Group not found" });
+    // Messages from people the viewer blocked are hidden, anonymous ones included.
     const msgs = (await db.all(`
       SELECT gm.*, u.username as sender_name, u.avatar_color
       FROM group_messages gm
       JOIN users u ON u.id = gm.sender_id
       WHERE gm.group_id = ?
+        AND gm.sender_id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocker_id = ?)
       ORDER BY gm.timestamp ASC LIMIT 100
-    `, [req.params.id]));
+    `, [req.params.id, req.userId]));
     res.json(msgs.map((m: any) => maskAuthor(m, "sender_id", "sender_name", req.userId)));
   });
 
   app.post("/api/groups/:id/messages", requireAuth, rateLimit("message"), moderateField("content"), async (req: any, res) => {
+    if (!(await openGroup(req.params.id, req.userId))) return res.status(404).json({ error: "Group not found" });
     const { content, is_anonymous } = req.body;
     const id = crypto.randomUUID();
     (await db.run("INSERT INTO group_messages (id, group_id, sender_id, content, is_anonymous) VALUES (?, ?, ?, ?, ?)", [id, req.params.id, req.userId, content, is_anonymous ? 1 : 0]));
@@ -401,12 +454,14 @@ async function startServer() {
       ORDER BY k."timestamp" DESC
     `, [me, me, me])) as any[];
     const keys = await anonKeysFor(me);
+    // Conversations with people you blocked drop out of your list.
+    const iBlocked = new Set(((await db.all("SELECT blocked_id FROM blocked_users WHERE blocker_id = ?", [me])) as any[]).map((r) => r.blocked_id));
     const convos = new Map<string, any>();
     for (const k of kites) {
       const otherId = k.sender_id === me ? k.receiver_id : k.sender_id;
       const anon = isAnonForViewer(k, me);
       const key = anon ? keys.get(otherId) : otherId;
-      if (!key) continue;
+      if (!key || iBlocked.has(otherId)) continue;
       let c = convos.get(key);
       if (!c) {
         // Rows arrive newest first, so the first kite seen is the latest.
@@ -456,12 +511,15 @@ async function startServer() {
     const hidden = await anonSender(receiverId, req.userId);
     if (receiverId.startsWith("anon:")) {
       if (!hidden) return res.status(404).json({ error: "Conversation not found" });
+      if (await isBlocked(req.userId, hidden)) return res.status(403).json({ error: "You can't message this member." });
       (await db.run("INSERT INTO kites (id, sender_id, receiver_id, content, is_anonymous) VALUES (?, ?, ?, ?, ?)", [id, req.userId, hidden, content, KITE_ANON_REPLY]));
       (await db.run("INSERT INTO notifications (id, user_id, type, content, link) VALUES (?, ?, ?, ?, ?)", [crypto.randomUUID(), hidden, "kite", `${sender.username} replied to your anonymous kite.`, "kites"]));
       return res.json({ success: true, id });
     }
     const receiver = await db.get("SELECT id FROM users WHERE id = ?", [receiverId]);
     if (!receiver) return res.status(404).json({ error: "That member doesn't exist" });
+    if (receiverId === req.userId) return res.status(400).json({ error: "You can't send a kite to yourself." });
+    if (await isBlocked(req.userId, receiverId)) return res.status(403).json({ error: "You can't message this member." });
     (await db.run("INSERT INTO kites (id, sender_id, receiver_id, content, is_anonymous) VALUES (?, ?, ?, ?, ?)", [id, req.userId, receiverId, content, is_anonymous ? KITE_ANON : 0]));
     (await db.run("INSERT INTO notifications (id, user_id, type, content, link) VALUES (?, ?, ?, ?, ?)", [crypto.randomUUID(), receiverId, "kite", `${is_anonymous ? "Someone" : sender.username} sent you a kite.`, "kites"]));
     res.json({ success: true, id });
@@ -647,11 +705,19 @@ async function startServer() {
 
   // ─── Mentorship ───────────────────────────────────────────────────────────────
   app.get("/api/mentors", requireAuth, async (req: any, res) => {
-    const mentors = (await db.all("SELECT id, username as name, bio, facility, location, avatar_color, is_verified FROM users WHERE is_mentor = 1 AND is_suspended = 0 AND id != ?", [req.userId]));
+    const mentors = (await db.all(`
+      SELECT id, username as name, bio, facility, location, avatar_color, is_verified FROM users
+      WHERE is_mentor = 1 AND is_suspended = 0 AND id != ?
+        AND id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocker_id = ?)
+        AND id NOT IN (SELECT blocker_id FROM blocked_users WHERE blocked_id = ?)
+    `, [req.userId, req.userId, req.userId]));
     res.json(mentors);
   });
 
   app.post("/api/mentorships/request/:mentorId", requireAuth, async (req: any, res) => {
+    const mentor = (await db.get("SELECT id FROM users WHERE id = ? AND is_mentor = 1", [req.params.mentorId])) as any;
+    // Same answer for "not a mentor" and a block either way, so blocks stay private.
+    if (!mentor || mentor.id === req.userId || (await isBlocked(req.userId, mentor.id))) return res.status(404).json({ error: "Mentor not found" });
     const existing = (await db.get("SELECT id FROM mentorships WHERE mentor_id = ? AND mentee_id = ? AND status != 'declined'", [req.params.mentorId, req.userId]));
     if (existing) return res.status(400).json({ error: "Request already exists" });
     const id = crypto.randomUUID();
@@ -753,10 +819,19 @@ async function startServer() {
   });
 
   // ─── Block Users (Feature 24) ─────────────────────────────────────────────────
+  // :userId can also be the key of an anonymous kite conversation
+  // ("anon:<kite id>"), so a member can block someone they can't see.
   app.post("/api/block/:userId", requireAuth, async (req: any, res) => {
+    const target = req.params.userId.startsWith("anon:")
+      ? await anonSender(req.params.userId, req.userId)
+      : ((await db.get("SELECT id FROM users WHERE id = ?", [req.params.userId])) as any)?.id;
+    if (!target) return res.status(404).json({ error: "Not found" });
+    if (target === req.userId) return res.status(400).json({ error: "You can't block yourself." });
     try {
-      (await db.run("INSERT INTO blocked_users (blocker_id, blocked_id) VALUES (?, ?)", [req.userId, req.params.userId]));
-    } catch (_) {}
+      (await db.run("INSERT INTO blocked_users (blocker_id, blocked_id) VALUES (?, ?)", [req.userId, target]));
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e; // already blocked
+    }
     res.json({ success: true });
   });
 
@@ -780,31 +855,59 @@ async function startServer() {
     res.json((await db.all("SELECT id, username, email, role, is_admin, is_suspended, is_verified, is_mentor, created_at FROM users ORDER BY created_at DESC")));
   });
 
+  // Admins can't act on themselves or on anyone of equal or higher rank, unless
+  // they are a super admin acting on someone else. Every admin action is logged.
+  const REPORT_STATUSES = ["pending", "reviewed", "resolved", "dismissed"];
+
+  const logAdmin = (actorId: string, action: string, targetType: string, targetId: string, details?: string) =>
+    db.run("INSERT INTO moderation_logs (id, moderator_id, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
+      [crypto.randomUUID(), actorId, action, targetType, targetId, details ?? null]);
+
+  // Loads the target user and checks rank. Sends the error and returns null when refused.
+  async function adminTarget(req: any, res: any) {
+    const target = (await db.get("SELECT id, username, role, is_admin FROM users WHERE id = ?", [req.params.id])) as any;
+    if (!target) { res.status(404).json({ error: "User not found" }); return null; }
+    const actor = (await db.get("SELECT id, role, is_admin FROM users WHERE id = ?", [req.userId])) as any;
+    const refusal = adminRefusal(actor, target);
+    if (refusal) { res.status(403).json({ error: refusal }); return null; }
+    return target;
+  }
+
   app.put("/api/admin/users/:id/suspend", requireAuth, requireRole(["admin", "super_admin"]), async (req: any, res) => {
-    (await db.run("UPDATE users SET is_suspended = 1 WHERE id = ?", [req.params.id]));
-    (await db.run("INSERT INTO moderation_logs (id, moderator_id, action, target_type, target_id) VALUES (?, ?, ?, ?, ?)", [crypto.randomUUID(), req.userId, "suspend", "user", req.params.id]));
+    const target = await adminTarget(req, res); if (!target) return;
+    (await db.run("UPDATE users SET is_suspended = 1 WHERE id = ?", [target.id]));
+    await logAdmin(req.userId, "suspend", "user", target.id);
     res.json({ success: true });
   });
 
   app.put("/api/admin/users/:id/unsuspend", requireAuth, requireRole(["admin", "super_admin"]), async (req: any, res) => {
-    (await db.run("UPDATE users SET is_suspended = 0 WHERE id = ?", [req.params.id]));
+    const target = await adminTarget(req, res); if (!target) return;
+    (await db.run("UPDATE users SET is_suspended = 0 WHERE id = ?", [target.id]));
+    await logAdmin(req.userId, "unsuspend", "user", target.id);
     res.json({ success: true });
   });
 
   app.put("/api/admin/users/:id/verify", requireAuth, requireRole(["admin", "super_admin"]), async (req: any, res) => {
-    (await db.run("UPDATE users SET is_verified = 1 WHERE id = ?", [req.params.id]));
+    const target = await adminTarget(req, res); if (!target) return;
+    (await db.run("UPDATE users SET is_verified = 1 WHERE id = ?", [target.id]));
+    await logAdmin(req.userId, "verify", "user", target.id);
     res.json({ success: true });
   });
 
   app.put("/api/admin/users/:id/role", requireAuth, requireRole(["super_admin"]), async (req: any, res) => {
     const { role } = req.body;
-    if (!["user", "moderator", "admin", "super_admin"].includes(role)) return res.status(400).json({ error: "Unknown role" });
-    (await db.run("UPDATE users SET role = ? WHERE id = ?", [role, req.params.id]));
+    if (!(role in ROLE_RANK)) return res.status(400).json({ error: "Unknown role" });
+    const target = await adminTarget(req, res); if (!target) return;
+    (await db.run("UPDATE users SET role = ? WHERE id = ?", [role, target.id]));
+    await logAdmin(req.userId, "role_change", "user", target.id, `${effectiveRole(target)} -> ${role}`);
     res.json({ success: true });
   });
 
   app.delete("/api/admin/users/:id", requireAuth, requireRole(["super_admin"]), async (req: any, res) => {
-    (await db.run("DELETE FROM users WHERE id = ?", [req.params.id]));
+    const target = await adminTarget(req, res); if (!target) return;
+    // Logged first and with the username, since the row is about to be gone.
+    await logAdmin(req.userId, "delete_user", "user", target.id, target.username);
+    (await db.run("DELETE FROM users WHERE id = ?", [target.id]));
     res.json({ success: true });
   });
 
@@ -813,19 +916,39 @@ async function startServer() {
   });
 
   app.put("/api/admin/reports/:id", requireAuth, requireRole(["admin", "super_admin", "moderator"]), async (req: any, res) => {
-    (await db.run("UPDATE reports SET status = ? WHERE id = ?", [req.body.status, req.params.id]));
+    const { status } = req.body;
+    if (!REPORT_STATUSES.includes(status)) return res.status(400).json({ error: "Unknown status" });
+    const report = await db.get("SELECT id FROM reports WHERE id = ?", [req.params.id]);
+    if (!report) return res.status(404).json({ error: "Report not found" });
+    (await db.run("UPDATE reports SET status = ? WHERE id = ?", [status, req.params.id]));
+    await logAdmin(req.userId, "report_status", "report", req.params.id, status);
     res.json({ success: true });
   });
 
   app.put("/api/admin/threads/:id/flag", requireAuth, requireRole(["admin", "super_admin", "moderator"]), async (req: any, res) => {
+    const thread = await db.get("SELECT id FROM threads WHERE id = ?", [req.params.id]);
+    if (!thread) return res.status(404).json({ error: "Thread not found" });
     (await db.run("UPDATE threads SET is_flagged = 1 WHERE id = ?", [req.params.id]));
+    await logAdmin(req.userId, "flag_thread", "thread", req.params.id);
     res.json({ success: true });
   });
 
   app.delete("/api/admin/posts/:id", requireAuth, requireRole(["moderator", "admin", "super_admin"]), async (req: any, res) => {
+    const thread = (await db.get("SELECT id, title FROM threads WHERE id = ?", [req.params.id])) as any;
+    if (!thread) return res.status(404).json({ error: "Thread not found" });
+    await logAdmin(req.userId, "delete_thread", "thread", thread.id, thread.title);
     (await db.run("DELETE FROM replies WHERE thread_id = ?", [req.params.id]));
     (await db.run("DELETE FROM threads WHERE id = ?", [req.params.id]));
     res.json({ success: true });
+  });
+
+  // The audit trail, newest first, for admins.
+  app.get("/api/admin/logs", requireAuth, requireRole(["admin", "super_admin"]), async (_req, res) => {
+    res.json((await db.all(`
+      SELECT l.*, u.username AS moderator_name FROM moderation_logs l
+      JOIN users u ON u.id = l.moderator_id
+      ORDER BY l."timestamp" DESC LIMIT 200
+    `)));
   });
 
   // Oversized or malformed JSON bodies get a clear JSON error, not a stack trace.

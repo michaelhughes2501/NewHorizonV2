@@ -87,3 +87,27 @@ export const moderate = (text: string): Moderation => {
   const action = flags.includes("threat") ? "block" : flags.length ? "warn" : "allow";
   return { action, flags };
 };
+
+// ── Admin role hierarchy ──────────────────────────────────────
+// is_admin = 1 is the legacy super-admin flag.
+export const ROLE_RANK: Record<string, number> = { user: 0, moderator: 1, admin: 2, super_admin: 3 };
+
+export interface RoleHolder { id: string; role?: string | null; is_admin?: number | null }
+
+export const effectiveRole = (u: RoleHolder | null | undefined): string =>
+  u?.is_admin === 1 ? "super_admin" : (u?.role && u.role in ROLE_RANK ? u.role : "user");
+
+/**
+ * Why `actor` may not take an admin action on `target`, or null when allowed.
+ * Nobody acts on their own account. Below super admin, nobody acts on anyone
+ * of equal or higher rank, so an admin can't suspend another admin.
+ */
+export const adminRefusal = (actor: RoleHolder, target: RoleHolder): string | null => {
+  if (actor.id === target.id) return "You can't do this to your own account.";
+  const actorRole = effectiveRole(actor);
+  if (actorRole === "super_admin") return null;
+  if (ROLE_RANK[effectiveRole(target)] >= ROLE_RANK[actorRole]) {
+    return "You can't act on someone with the same or a higher role.";
+  }
+  return null;
+};
