@@ -173,3 +173,25 @@ npm start
 The server serves the built `dist/` folder in production mode.
 
 **Runtime modes.** `npm start` always runs in production mode unless `NODE_ENV` is explicitly `development` or `test`. `npm run dev` runs `tsx server.ts --dev --expose-reset-token`, which turns on the Vite dev server and returns password-reset tokens in the forgot-password response so you can test resets without email. That token shortcut is never available in production mode, and in dev mode it needs the explicit `--expose-reset-token` flag or `EXPOSE_DEV_RESET_TOKEN=true`. Run `npm test` to check these rules.
+
+## 🐳 Docker Compose
+
+```bash
+docker compose up --build     # Postgres 16, one-off `npm run migrate`, app on http://localhost:3000
+docker compose down -v        # stop and delete the database volume
+```
+
+Set `WEB_PORT` if 3000 is taken. Other settings are read from `.env` if it exists.
+Behind antivirus or a TLS-intercepting proxy: `docker build --secret id=ca,src=/path/to/ca.crt .`
+
+## ✅ Release readiness (Dec 2026 sweep)
+
+| Check | Status |
+|---|---|
+| Install / CI | **Fixed:** `package-lock.json` on `master` was invalid JSON (a merge in `43eeab4` spliced two lockfiles), so `npm ci` failed in CI and on every deploy. Restored from the last valid version; `package.json` is unchanged |
+| Authentication and permissions | Verified on Postgres and in Docker: register, `/api/auth/me` 200, signed out 401, admin routes 403 for members and 401 signed out, wrong password 401, logout ends the session |
+| Database migrations | `npm run migrate` builds a fresh Postgres (24 tables) and re-runs cleanly ("Schema is up to date") |
+| Tests and build | `tsc --noEmit` clean, 13 tests pass, `vite build` passes, `npm audit` 0 |
+| Docker images | Image builds; Compose: db healthy, migrate exit 0, app healthy; `/`, `/api/health`, `/tools` answer 200 |
+| Backups and restore | **Not verified.** Neon has point-in-time restore; test a branch restore before launch |
+| Production health checks | **Not verified** from here; `/api/health` is the probe |
