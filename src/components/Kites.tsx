@@ -15,11 +15,14 @@ export default function Kites() {
   const [confirmBlock, setConfirmBlock] = useState(false);
   const [sendError, setSendError] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
+  // The open conversation, read by requests that finish after you may have moved on.
+  const activeIdRef = useRef<string | null>(null);
 
   // Refresh conversations every 10s, only while this tab is visible.
   usePoll(() => fetchConvos(), 10000, !!token);
 
   useEffect(() => {
+    activeIdRef.current = active?.other_user_id ?? null;
     setConfirmBlock(false); setSendError('');
     if (active) { fetchThread(active.other_user_id); }
   }, [active]);
@@ -35,35 +38,43 @@ export default function Kites() {
     fetch(`/api/kites/thread/${encodeURIComponent(otherId)}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => (r.ok ? r.json() : null)).then(d => (Array.isArray(d) ? d : null)).catch(() => null);
 
+  // Shows a thread only if it's still the open conversation when it arrives.
   const fetchThread = (otherId: string) =>
-    loadThread(otherId).then(d => { if (d) setMessages(d); });
+    loadThread(otherId).then(d => { if (d && activeIdRef.current === otherId) setMessages(d); });
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMsg.trim() || !active) return;
     const otherId = active.other_user_id;
+    const sent = newMsg;
     const mineBefore = messages.filter(m => m.is_mine).length;
+    const stillOpen = () => activeIdRef.current === otherId;
+    // Clear only the text that was sent; keep anything typed while it was sending.
+    const clearSent = () => setNewMsg(cur => (cur === sent ? '' : cur));
     setSending(true);
     try {
       const r = await fetch('/api/kites', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ receiverId: active.other_user_id, content: newMsg, is_anonymous: isAnon && !active.is_anonymous_thread })
+        body: JSON.stringify({ receiverId: otherId, content: sent, is_anonymous: isAnon && !active.is_anonymous_thread })
       });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
-        setSendError(d.error || "Your kite wasn't sent. Try again.");
+        if (stillOpen()) setSendError(d.error || "Your kite wasn't sent. Try again.");
         return;
       }
-      setSendError(''); setNewMsg('');
-      fetchThread(active.other_user_id);
+      if (stillOpen()) { setSendError(''); clearSent(); }
+      fetchThread(otherId);
       fetchConvos();
     } catch {
       // The connection dropped, but the server may already have saved the kite.
       // Check the thread before offering a retry, so a retry can't send it twice.
       const thread = await loadThread(otherId);
+      fetchConvos();
+      // You moved to another conversation meanwhile: leave that view alone.
+      if (!stillOpen()) return;
       if (thread) setMessages(thread);
       if (thread && thread.filter(m => m.is_mine).length > mineBefore) {
-        setSendError(''); setNewMsg(''); fetchConvos();
+        setSendError(''); clearSent();
       } else if (thread) {
         setSendError("Your kite wasn't sent. Check your connection and try again.");
       } else {
