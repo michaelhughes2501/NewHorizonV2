@@ -51,14 +51,18 @@ export default function Kites() {
       setSendError(''); setNewMsg('');
       fetchThread(active.other_user_id);
       fetchConvos();
+    } catch {
+      // Offline or the connection dropped: the text stays in the box to retry.
+      setSendError("Your kite wasn't sent. Check your connection and try again.");
     } finally { setSending(false); }
   };
 
   // Works for anonymous conversations too: the server resolves the hidden sender.
   const block = async () => {
     if (!active) return;
-    const r = await fetch(`/api/block/${encodeURIComponent(active.other_user_id)}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-    if (r.ok) { setActive(null); fetchConvos(); }
+    const r = await fetch(`/api/block/${encodeURIComponent(active.other_user_id)}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+      .catch(() => null);
+    if (r?.ok) { setActive(null); fetchConvos(); }
     else setSendError("Couldn't block this member. Try again.");
   };
 

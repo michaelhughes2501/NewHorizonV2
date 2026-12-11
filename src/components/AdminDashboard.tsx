@@ -18,14 +18,19 @@ export default function AdminDashboard() {
   // Runs an admin request; on refusal shows the server's reason and returns false,
   // so the list only changes when the server agreed.
   const act = async (url: string, method: string, body?: unknown) => {
-    const r = await fetch(url, {
-      method,
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${token}` },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (r.ok) { setError(''); return true; }
-    const d = await r.json().catch(() => ({}));
-    setError(d.error || 'That action failed. Try again.');
+    try {
+      const r = await fetch(url, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${token}` },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (r.ok) { setError(''); return true; }
+      const d = await r.json().catch(() => ({}));
+      setError(d.error || 'That action failed. Try again.');
+    } catch {
+      // Offline or the connection dropped: nothing changed on the server.
+      setError("Couldn't reach the server. Check your connection and try again.");
+    }
     return false;
   };
 
