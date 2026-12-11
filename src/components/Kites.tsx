@@ -30,13 +30,19 @@ export default function Kites() {
     fetch('/api/kites/conversations', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json()).then(d => Array.isArray(d) && setConvos(d)).catch(() => {});
 
-  const fetchThread = (otherId: string) =>
+  // The thread as the server has it, or null when it can't be reached.
+  const loadThread = (otherId: string): Promise<any[] | null> =>
     fetch(`/api/kites/thread/${encodeURIComponent(otherId)}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json()).then(d => Array.isArray(d) && setMessages(d)).catch(() => {});
+      .then(r => (r.ok ? r.json() : null)).then(d => (Array.isArray(d) ? d : null)).catch(() => null);
+
+  const fetchThread = (otherId: string) =>
+    loadThread(otherId).then(d => { if (d) setMessages(d); });
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMsg.trim() || !active) return;
+    const otherId = active.other_user_id;
+    const mineBefore = messages.filter(m => m.is_mine).length;
     setSending(true);
     try {
       const r = await fetch('/api/kites', {
@@ -52,8 +58,17 @@ export default function Kites() {
       fetchThread(active.other_user_id);
       fetchConvos();
     } catch {
-      // Offline or the connection dropped: the text stays in the box to retry.
-      setSendError("Your kite wasn't sent. Check your connection and try again.");
+      // The connection dropped, but the server may already have saved the kite.
+      // Check the thread before offering a retry, so a retry can't send it twice.
+      const thread = await loadThread(otherId);
+      if (thread) setMessages(thread);
+      if (thread && thread.filter(m => m.is_mine).length > mineBefore) {
+        setSendError(''); setNewMsg(''); fetchConvos();
+      } else if (thread) {
+        setSendError("Your kite wasn't sent. Check your connection and try again.");
+      } else {
+        setSendError("Couldn't reach the server, so we can't tell whether your kite was sent. Check this conversation before trying again.");
+      }
     } finally { setSending(false); }
   };
 
