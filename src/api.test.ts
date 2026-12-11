@@ -308,3 +308,92 @@ test("anonymous posts and kites never reveal their author", async () => {
   assert.equal((await call("POST", "/api/kites", author.token, { receiverId: key, content: "x" })).status, 404);
   assert.equal((await call("POST", "/api/kites", author.token, { receiverId: "no-such-user", content: "x" })).status, 404);
 });
+
+test("private groups are invisible and closed to non-members", async () => {
+  const owner = await register("pgowner");
+  const friend = await register("pgfriend");
+  const outsider = await register("pgoutsider");
+  const g = await ok("POST", "/api/groups", owner.token, { name: "Inner circle", description: "d", is_private: true });
+  await ok("POST", `/api/groups/${g.id}/messages`, owner.token, { content: "members only" });
+
+  // Outsiders can't see, join, read or post.
+  assert.ok(!(await ok("GET", "/api/groups", outsider.token)).some((x: any) => x.id === g.id));
+  assert.equal((await call("POST", `/api/groups/${g.id}/join`, outsider.token)).status, 404);
+  assert.equal((await call("GET", `/api/groups/${g.id}/messages`, outsider.token)).status, 404);
+  assert.equal((await call("POST", `/api/groups/${g.id}/messages`, outsider.token, { content: "let me in" })).status, 404);
+  // Only the creator invites, by username.
+  assert.equal((await call("POST", `/api/groups/${g.id}/invite`, outsider.token, { username: "pgoutsider" })).status, 404);
+  assert.equal((await call("POST", `/api/groups/${g.id}/invite`, owner.token, { username: "nobody-here" })).status, 404);
+  await ok("POST", `/api/groups/${g.id}/invite`, owner.token, { username: "PGFriend" });
+  assert.equal((await ok("POST", `/api/groups/${g.id}/invite`, owner.token, { username: "pgfriend" })).already_member, true);
+  const mine = (await ok("GET", "/api/groups", friend.token)).find((x: any) => x.id === g.id);
+  assert.equal(mine.is_member, true);
+  assert.equal(mine.is_owner, false);
+  assert.equal(mine.member_count, 2);
+  assert.deepEqual((await ok("GET", `/api/groups/${g.id}/messages`, friend.token)).map((m: any) => m.content), ["members only"]);
+  // A member who isn't the creator can't invite.
+  assert.equal((await call("POST", `/api/groups/${g.id}/invite`, friend.token, { username: "pgoutsider" })).status, 403);
+  // Leaving closes the door again.
+  await ok("DELETE", `/api/groups/${g.id}/leave`, friend.token);
+  assert.equal((await call("GET", `/api/groups/${g.id}/messages`, friend.token)).status, 404);
+
+  // Public groups stay open to everyone.
+  const pub = await ok("POST", "/api/groups", owner.token, { name: "Open door", description: "d" });
+  assert.equal((await ok("GET", "/api/groups", outsider.token)).find((x: any) => x.id === pub.id).is_member, false);
+  await ok("POST", `/api/groups/${pub.id}/join`, outsider.token);
+  await ok("POST", `/api/groups/${pub.id}/messages`, outsider.token, { content: "hi all" });
+  assert.equal((await call("POST", "/api/groups/no-such-group/join", outsider.token)).status, 404);
+});
+
+test("a block stops kites, mentorship requests and group messages both ways", async () => {
+  const blocker = await register("blocker1");
+  const pest = await register("pest1");
+  await ok("PUT", "/api/users/mentor-status", blocker.token);
+  await ok("PUT", "/api/users/mentor-status", pest.token);
+  const g = await ok("POST", "/api/groups", blocker.token, { name: "Shared room", description: "d" });
+  await ok("POST", `/api/groups/${g.id}/join`, pest.token);
+  await ok("POST", `/api/groups/${g.id}/messages`, pest.token, { content: "named noise" });
+  await ok("POST", `/api/groups/${g.id}/messages`, pest.token, { content: "anon noise", is_anonymous: true });
+  await ok("POST", "/api/kites", pest.token, { receiverId: blocker.id, content: "hey" });
+
+  await ok("POST", `/api/block/${pest.id}`, blocker.token);
+  await ok("POST", `/api/block/${pest.id}`, blocker.token); // blocking twice is fine
+  assert.equal((await call("POST", `/api/block/${blocker.id}`, blocker.token)).status, 400);
+  assert.equal((await call("POST", "/api/block/no-such-user", blocker.token)).status, 404);
+
+  // Kites refused both ways, named or anonymous; the conversation leaves the blocker's list.
+  assert.equal((await call("POST", "/api/kites", pest.token, { receiverId: blocker.id, content: "again" })).status, 403);
+  assert.equal((await call("POST", "/api/kites", pest.token, { receiverId: blocker.id, content: "anon", is_anonymous: true })).status, 403);
+  assert.equal((await call("POST", "/api/kites", blocker.token, { receiverId: pest.id, content: "x" })).status, 403);
+  assert.deepEqual(await ok("GET", "/api/kites/conversations", blocker.token), []);
+  // Mentorship: hidden from each other's mentor list and requests refused.
+  assert.ok(!(await ok("GET", "/api/mentors", pest.token)).some((m: any) => m.id === blocker.id));
+  assert.ok(!(await ok("GET", "/api/mentors", blocker.token)).some((m: any) => m.id === pest.id));
+  assert.equal((await call("POST", `/api/mentorships/request/${blocker.id}`, pest.token)).status, 404);
+  assert.equal((await call("POST", `/api/mentorships/request/${pest.id}`, blocker.token)).status, 404);
+  // Group messages from the blocked person disappear for the blocker, anonymous ones too.
+  assert.deepEqual(await ok("GET", `/api/groups/${g.id}/messages`, blocker.token), []);
+
+  await ok("DELETE", `/api/block/${pest.id}`, blocker.token);
+  await ok("POST", "/api/kites", pest.token, { receiverId: blocker.id, content: "sorry" });
+});
+
+test("an anonymous kite sender can be blocked without being revealed", async () => {
+  const sender = await register("anonsender2");
+  const receiver = await register("anonreceiver2");
+  await ok("POST", "/api/kites", sender.token, { receiverId: receiver.id, content: "guess who", is_anonymous: true });
+  const [c] = await ok("GET", "/api/kites/conversations", receiver.token);
+  assert.equal(c.other_user_name, "Anonymous");
+  // Only the receiver can use the key to block.
+  assert.equal((await call("POST", `/api/block/${encodeURIComponent(c.other_user_id)}`, sender.token)).status, 404);
+  await ok("POST", `/api/block/${encodeURIComponent(c.other_user_id)}`, receiver.token);
+  assert.deepEqual(await ok("GET", "/api/kites/conversations", receiver.token), []);
+  assert.equal((await call("POST", "/api/kites", sender.token, { receiverId: receiver.id, content: "again", is_anonymous: true })).status, 403);
+});
+
+test("admin routes stay closed to members, and the audit log is admin-only", async () => {
+  const member = await register("plainmember");
+  assert.equal((await call("GET", "/api/admin/logs", member.token)).status, 403);
+  assert.equal((await call("PUT", `/api/admin/users/${member.id}/suspend`, member.token)).status, 403);
+  assert.equal((await call("PUT", "/api/admin/reports/x", member.token, { status: "resolved" })).status, 403);
+});

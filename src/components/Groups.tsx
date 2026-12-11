@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, ArrowLeft, Send, Users, Lock, Globe, EyeOff, Eye } from 'lucide-react';
+import { Plus, ArrowLeft, Send, Users, Lock, Globe, EyeOff, Eye, UserPlus } from 'lucide-react';
 import { useAuth } from '../AuthContext';
 import { AvatarBubble } from './ui/AvatarBubble';
 import { usePoll } from '../hooks/usePoll';
@@ -15,6 +15,8 @@ export default function Groups() {
   const [isAnon, setIsAnon] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ name: '', description: '', category: 'general', is_private: false });
+  const [invitee, setInvitee] = useState('');
+  const [inviteNote, setInviteNote] = useState<{ ok: boolean; text: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { fetchGroups(); }, [token]);
@@ -43,6 +45,24 @@ export default function Groups() {
     fetchGroups();
   };
 
+  const openGroup = (g: any) => { setInvitee(''); setInviteNote(null); setActive(g); };
+
+  // The creator of a private group adds members by username.
+  const invite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = invitee.trim();
+    if (!name || !active) return;
+    const r = await fetch(`/api/groups/${active.id}/invite`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ username: name })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { setInviteNote({ ok: false, text: d.error || "Couldn't add that member." }); return; }
+    setInviteNote({ ok: true, text: d.already_member ? `${name} is already in this group.` : `Added ${name}.` });
+    if (!d.already_member) setActive((p: any) => ({ ...p, member_count: Number(p.member_count || 0) + 1 }));
+    setInvitee(''); fetchGroups();
+  };
+
   const sendMsg = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMsg.trim() || !active) return;
@@ -56,12 +76,23 @@ export default function Groups() {
   if (active) return (
     <div className="flex flex-col h-[calc(100vh-8rem)] bg-surface rounded-2xl border border-line overflow-hidden">
       <div className="flex items-center gap-3 px-5 py-4 border-b border-line bg-surface-2">
-        <button onClick={() => setActive(null)} className="p-2 rounded-xl hover:bg-surface-3 transition-colors"><ArrowLeft size={16} /></button>
+        <button onClick={() => setActive(null)} aria-label="Back to groups" className="p-2 rounded-xl hover:bg-surface-3 transition-colors"><ArrowLeft size={16} /></button>
         <div className="flex-1">
           <p className="font-semibold text-ink">{active.name}</p>
-          <p className="text-xs text-ink-3">{active.member_count} members · {active.category}</p>
+          <p className="text-xs text-ink-3">{active.member_count} members · {active.category}{active.is_private ? ' · private' : ''}</p>
         </div>
       </div>
+      {!!active.is_private && active.is_owner && (
+        <form onSubmit={invite} className="px-5 py-3 border-b border-line flex flex-wrap gap-2 items-center">
+          <input aria-label="Username to invite" value={invitee} onChange={e => setInvitee(e.target.value)} placeholder="Invite by username"
+            autoComplete="off" className="flex-1 min-w-40 bg-surface-2 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent" />
+          <button type="submit" disabled={!invitee.trim()}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-strong transition-colors disabled:opacity-50">
+            <UserPlus size={14} /> Invite
+          </button>
+          {inviteNote && <p role={inviteNote.ok ? 'status' : 'alert'} className={`w-full text-xs ${inviteNote.ok ? 'text-ink-3' : 'text-red-300'}`}>{inviteNote.text}</p>}
+        </form>
+      )}
       <div className="flex-1 overflow-y-auto p-5 space-y-3">
         {messages.length === 0 && <p className="text-center text-ink-3 text-sm mt-8">No messages yet. Start the conversation!</p>}
         {messages.map(m => {
@@ -80,6 +111,7 @@ export default function Groups() {
       </div>
       <form onSubmit={sendMsg} className="px-4 py-3 border-t border-line flex gap-2 items-center">
         <button type="button" onClick={() => setIsAnon(p => !p)}
+          aria-label={isAnon ? 'Disable anonymous mode' : 'Enable anonymous mode'} aria-pressed={isAnon}
           className={`p-2 rounded-xl transition-colors ${isAnon ? 'bg-surface-3 text-white' : 'text-ink-3 hover:bg-surface-3'}`}>
           {isAnon ? <EyeOff size={15} /> : <Eye size={15} />}
         </button>
@@ -118,7 +150,7 @@ export default function Groups() {
           </select>
           <label className="flex items-center gap-2 text-sm text-ink-2 cursor-pointer">
             <input type="checkbox" checked={form.is_private} onChange={e => setForm(p => ({ ...p, is_private: e.target.checked }))} className="rounded" />
-            Private group
+            Private group <span className="text-ink-3">(only people you invite can see it)</span>
           </label>
           <div className="flex gap-2">
             <button type="submit" className="px-5 py-2 rounded-xl bg-accent text-white text-sm font-semibold hover:bg-accent-strong transition-colors">Create</button>
@@ -142,14 +174,21 @@ export default function Groups() {
               </div>
             </div>
             <div className="flex gap-2 mt-4">
-              <button onClick={() => { join(g.id); setActive(g); }}
-                className="flex-1 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-strong transition-colors">
-                Join & Chat
-              </button>
-              <button onClick={() => { setActive(g); fetchMessages(g.id); }}
-                className="flex-1 py-2 rounded-xl border border-line text-ink-2 text-xs font-semibold hover:bg-surface-3 transition-colors">
-                View Chat
-              </button>
+              {g.is_member ? (
+                <button onClick={() => openGroup(g)}
+                  className="flex-1 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-strong transition-colors">
+                  Open Chat
+                </button>
+              ) : (<>
+                <button onClick={() => { join(g.id); openGroup({ ...g, is_member: true }); }}
+                  className="flex-1 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-strong transition-colors">
+                  Join & Chat
+                </button>
+                <button onClick={() => openGroup(g)}
+                  className="flex-1 py-2 rounded-xl border border-line text-ink-2 text-xs font-semibold hover:bg-surface-3 transition-colors">
+                  View Chat
+                </button>
+              </>)}
             </div>
           </div>
         ))}

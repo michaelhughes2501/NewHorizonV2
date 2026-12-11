@@ -7,6 +7,7 @@ export default function AdminDashboard() {
   const { token } = useAuth();
   const [tab, setTab] = useState<'users' | 'reports'>('users');
   const [users, setUsers] = useState<any[]>([]);
+  const [error, setError] = useState('');
   const [reports, setReports] = useState<any[]>([]);
 
   useEffect(() => {
@@ -14,31 +15,45 @@ export default function AdminDashboard() {
     fetch('/api/admin/reports', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(d => Array.isArray(d) && setReports(d)).catch(() => {});
   }, [token]);
 
+  // Runs an admin request; on refusal shows the server's reason and returns false,
+  // so the list only changes when the server agreed.
+  const act = async (url: string, method: string, body?: unknown) => {
+    const r = await fetch(url, {
+      method,
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${token}` },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (r.ok) { setError(''); return true; }
+    const d = await r.json().catch(() => ({}));
+    setError(d.error || 'That action failed. Try again.');
+    return false;
+  };
+
   const toggleSuspend = async (u: any) => {
     const action = u.is_suspended ? 'unsuspend' : 'suspend';
     if (!confirm(`${action} ${u.username}?`)) return;
-    await fetch(`/api/admin/users/${u.id}/${action}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` } });
+    if (!(await act(`/api/admin/users/${u.id}/${action}`, 'PUT'))) return;
     setUsers(p => p.map(x => x.id === u.id ? { ...x, is_suspended: u.is_suspended ? 0 : 1 } : x));
   };
 
   const verify = async (id: string) => {
-    await fetch(`/api/admin/users/${id}/verify`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` } });
+    if (!(await act(`/api/admin/users/${id}/verify`, 'PUT'))) return;
     setUsers(p => p.map(u => u.id === id ? { ...u, is_verified: 1 } : u));
   };
 
   const changeRole = async (id: string, role: string) => {
-    await fetch(`/api/admin/users/${id}/role`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ role }) });
+    if (!(await act(`/api/admin/users/${id}/role`, 'PUT', { role }))) return;
     setUsers(p => p.map(u => u.id === id ? { ...u, role } : u));
   };
 
   const deleteUser = async (id: string) => {
     if (!confirm('Permanently delete this user? This cannot be undone.')) return;
-    await fetch(`/api/admin/users/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (!(await act(`/api/admin/users/${id}`, 'DELETE'))) return;
     setUsers(p => p.filter(u => u.id !== id));
   };
 
   const resolveReport = async (id: string) => {
-    await fetch(`/api/admin/reports/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ status: 'resolved' }) });
+    if (!(await act(`/api/admin/reports/${id}`, 'PUT', { status: 'resolved' }))) return;
     setReports(p => p.map(r => r.id === id ? { ...r, status: 'resolved' } : r));
   };
 
@@ -53,6 +68,13 @@ export default function AdminDashboard() {
           <p className="text-ink-3 text-sm">Manage users, verify members, and handle reports.</p>
         </div>
       </div>
+
+      {error && (
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          <span>{error}</span>
+          <button onClick={() => setError('')} aria-label="Dismiss" className="text-red-300 hover:text-ink"><XCircle size={16} /></button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-4">
