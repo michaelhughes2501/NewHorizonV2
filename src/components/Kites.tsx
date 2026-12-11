@@ -62,15 +62,18 @@ export default function Kites() {
         if (stillOpen()) setSendError(d.error || "Your kite wasn't sent. Try again.");
         return;
       }
-      if (stillOpen()) { setSendError(''); clearSent(); }
-      fetchThread(otherId);
+      // Reading a thread marks its kites read, so only reload one that's still open.
+      if (stillOpen()) { setSendError(''); clearSent(); fetchThread(otherId); }
       fetchConvos();
     } catch {
       // The connection dropped, but the server may already have saved the kite.
       // Check the thread before offering a retry, so a retry can't send it twice.
+      // You moved to another conversation meanwhile: leave that view alone, and
+      // don't read the old thread (reading marks its kites read). It reloads
+      // when you open it again.
+      if (!stillOpen()) { fetchConvos(); return; }
       const thread = await loadThread(otherId);
       fetchConvos();
-      // You moved to another conversation meanwhile: leave that view alone.
       if (!stillOpen()) return;
       if (thread) setMessages(thread);
       if (thread && thread.filter(m => m.is_mine).length > mineBefore) {
