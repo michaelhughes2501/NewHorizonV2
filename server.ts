@@ -6,7 +6,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import crypto from "crypto";
 import fs from "fs";
-import { sanitise, isValidEmail, checkRate, moderate, adminRefusal, effectiveRole, ROLE_RANK, type RateAction } from "./src/server-security.ts";
+import { sanitise, isValidEmail, checkRate, moderate, adminRefusal, effectiveRole, isRole, type RateAction } from "./src/server-security.ts";
 import { resolveRuntimeMode, shouldExposeResetToken, forgotPasswordResponse } from "./src/server-runtime.ts";
 import { createDb, isUniqueViolation } from "./src/db.ts";
 import { createStorage } from "./src/storage.ts";
@@ -910,7 +910,7 @@ async function startServer() {
 
   app.put("/api/admin/users/:id/role", requireAuth, requireRole(["super_admin"]), async (req: any, res) => {
     const { role } = req.body;
-    if (!(role in ROLE_RANK)) return res.status(400).json({ error: "Unknown role" });
+    if (!isRole(role)) return res.status(400).json({ error: "Unknown role" });
     const target = await adminTarget(req, res); if (!target) return;
     (await db.run("UPDATE users SET role = ? WHERE id = ?", [role, target.id]));
     await logAdmin(req.userId, "role_change", "user", target.id, `${effectiveRole(target)} -> ${role}`);

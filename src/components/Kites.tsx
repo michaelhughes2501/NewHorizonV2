@@ -15,11 +15,14 @@ export default function Kites() {
   const [confirmBlock, setConfirmBlock] = useState(false);
   const [sendError, setSendError] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
+  // The open conversation, read by requests that finish after you may have moved on.
+  const activeIdRef = useRef<string | null>(null);
 
   // Refresh conversations every 10s, only while this tab is visible.
   usePoll(() => fetchConvos(), 10000, !!token);
 
   useEffect(() => {
+    activeIdRef.current = active?.other_user_id ?? null;
     setConfirmBlock(false); setSendError('');
     if (active) { fetchThread(active.other_user_id); }
   }, [active]);
@@ -30,35 +33,70 @@ export default function Kites() {
     fetch('/api/kites/conversations', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json()).then(d => Array.isArray(d) && setConvos(d)).catch(() => {});
 
-  const fetchThread = (otherId: string) =>
+  // The thread as the server has it, or null when it can't be reached.
+  const loadThread = (otherId: string): Promise<any[] | null> =>
     fetch(`/api/kites/thread/${encodeURIComponent(otherId)}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json()).then(d => Array.isArray(d) && setMessages(d)).catch(() => {});
+      .then(r => (r.ok ? r.json() : null)).then(d => (Array.isArray(d) ? d : null)).catch(() => null);
+
+  // Shows a thread only if it's still the open conversation when it arrives.
+  const fetchThread = (otherId: string) =>
+    loadThread(otherId).then(d => { if (d && activeIdRef.current === otherId) setMessages(d); });
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMsg.trim() || !active) return;
+    const otherId = active.other_user_id;
+    const sent = newMsg;
+    const mineBefore = messages.filter(m => m.is_mine).length;
+    const stillOpen = () => activeIdRef.current === otherId;
+    // Clear only the text that was sent; keep anything typed while it was sending.
+    const clearSent = () => setNewMsg(cur => (cur === sent ? '' : cur));
     setSending(true);
     try {
       const r = await fetch('/api/kites', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ receiverId: active.other_user_id, content: newMsg, is_anonymous: isAnon && !active.is_anonymous_thread })
+        body: JSON.stringify({ receiverId: otherId, content: sent, is_anonymous: isAnon && !active.is_anonymous_thread })
       });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
-        setSendError(d.error || "Your kite wasn't sent. Try again.");
+        if (stillOpen()) setSendError(d.error || "Your kite wasn't sent. Try again.");
         return;
       }
-      setSendError(''); setNewMsg('');
-      fetchThread(active.other_user_id);
+      // The box is shared by every conversation, so always clear the sent text,
+      // or it could go to someone else. Reading a thread marks its kites read,
+      // so only reload one that's still open.
+      clearSent();
+      if (stillOpen()) { setSendError(''); fetchThread(otherId); }
       fetchConvos();
+    } catch {
+      // The connection dropped, but the server may already have saved the kite.
+      // Check the thread before offering a retry, so a retry can't send it twice.
+      // You moved to another conversation meanwhile: leave that view alone, and
+      // don't read the old thread (reading marks its kites read). It reloads
+      // when you open it again.
+      // The text is cleared too, so it can't go to the new conversation by mistake;
+      // reopening this one shows whether it arrived.
+      if (!stillOpen()) { clearSent(); fetchConvos(); return; }
+      const thread = await loadThread(otherId);
+      fetchConvos();
+      if (!stillOpen()) return;
+      if (thread) setMessages(thread);
+      if (thread && thread.filter(m => m.is_mine).length > mineBefore) {
+        setSendError(''); clearSent();
+      } else if (thread) {
+        setSendError("Your kite wasn't sent. Check your connection and try again.");
+      } else {
+        setSendError("Couldn't reach the server, so we can't tell whether your kite was sent. Check this conversation before trying again.");
+      }
     } finally { setSending(false); }
   };
 
   // Works for anonymous conversations too: the server resolves the hidden sender.
   const block = async () => {
     if (!active) return;
-    const r = await fetch(`/api/block/${encodeURIComponent(active.other_user_id)}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-    if (r.ok) { setActive(null); fetchConvos(); }
+    const r = await fetch(`/api/block/${encodeURIComponent(active.other_user_id)}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+      .catch(() => null);
+    if (r?.ok) { setActive(null); fetchConvos(); }
     else setSendError("Couldn't block this member. Try again.");
   };
 
