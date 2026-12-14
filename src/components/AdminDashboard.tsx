@@ -2,9 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { ShieldAlert, Users, Flag, CheckCircle, XCircle, ShieldCheck, Trash2 } from 'lucide-react';
 import { useAuth } from '../AuthContext';
 import { AvatarBubble } from './ui/AvatarBubble';
+import { useFeedback } from './ui/Feedback';
 
 export default function AdminDashboard() {
   const { token } = useAuth();
+  const { toast, confirm } = useFeedback();
   const [tab, setTab] = useState<'users' | 'reports'>('users');
   const [users, setUsers] = useState<any[]>([]);
   const [error, setError] = useState('');
@@ -49,9 +51,13 @@ export default function AdminDashboard() {
 
   const toggleSuspend = async (u: any) => {
     const action = u.is_suspended ? 'unsuspend' : 'suspend';
-    if (!confirm(`${action} ${u.username}?`)) return;
+    const ok = await confirm(u.is_suspended
+      ? { title: `Unsuspend ${u.username}?`, body: "They'll be able to use the app again.", confirmLabel: 'Unsuspend' }
+      : { title: `Suspend ${u.username}?`, body: "They'll lose access to the app right away, until you unsuspend them.", confirmLabel: 'Suspend', danger: true });
+    if (!ok) return;
     if (!(await act(`/api/admin/users/${u.id}/${action}`, 'PUT'))) return;
     setUsers(p => p.map(x => x.id === u.id ? { ...x, is_suspended: u.is_suspended ? 0 : 1 } : x));
+    toast(`${u.username} ${u.is_suspended ? 'unsuspended' : 'suspended'}.`);
   };
 
   const verify = async (id: string) => {
@@ -64,10 +70,11 @@ export default function AdminDashboard() {
     setUsers(p => p.map(u => u.id === id ? { ...u, role } : u));
   };
 
-  const deleteUser = async (id: string) => {
-    if (!confirm('Permanently delete this user? This cannot be undone.')) return;
+  const deleteUser = async (id: string, username: string) => {
+    if (!(await confirm({ title: `Permanently delete ${username}?`, body: 'Their account, posts and uploaded files will be removed. This cannot be undone.', confirmLabel: 'Delete user', danger: true }))) return;
     if (!(await act(`/api/admin/users/${id}`, 'DELETE'))) return;
     setUsers(p => p.filter(u => u.id !== id));
+    toast(`${username} deleted.`);
   };
 
   const resolveReport = async (id: string) => {
@@ -165,7 +172,7 @@ export default function AdminDashboard() {
                           className={`p-1.5 rounded-lg transition-colors ${u.is_suspended ? 'bg-green-500/15 text-green-300 hover:bg-green-500/25' : 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'}`}>
                           {u.is_suspended ? <CheckCircle size={14} /> : <XCircle size={14} />}
                         </button>
-                        <button onClick={() => deleteUser(u.id)} aria-label={`Delete ${u.username}`} className="p-1.5 rounded-lg bg-red-500/15 text-red-300 hover:bg-red-500/25 transition-colors">
+                        <button onClick={() => deleteUser(u.id, u.username)} aria-label={`Delete ${u.username}`} className="p-1.5 rounded-lg bg-red-500/15 text-red-300 hover:bg-red-500/25 transition-colors">
                           <Trash2 size={14} />
                         </button>
                       </div>

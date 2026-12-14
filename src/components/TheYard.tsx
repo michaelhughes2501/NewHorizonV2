@@ -3,9 +3,11 @@ import { Search, Send, UserPlus, ShieldCheck, Flag, Ban } from 'lucide-react';
 import * as m from 'motion/react-m';
 import { useAuth } from '../AuthContext';
 import { AvatarBubble } from './ui/AvatarBubble';
+import { useFeedback, errorMessage } from './ui/Feedback';
 
 export default function TheYard() {
   const { token, user } = useAuth();
+  const { toast, confirm, compose } = useFeedback();
   const [users, setUsers] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -18,19 +20,31 @@ export default function TheYard() {
   }, [token]);
 
   const sendKite = async (receiverId: string, name: string) => {
-    const content = prompt(`Send a message to ${name}:`);
-    if (!content?.trim()) return;
-    const r = await fetch('/api/kites', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ receiverId, content })
-    });
-    if (r.ok) alert('Kite sent!'); else alert('Failed to send.');
+    const content = await compose({ title: `Send a kite to ${name}`, label: 'Message', placeholder: 'Say hello…', confirmLabel: 'Send kite' });
+    if (!content) return;
+    try {
+      const r = await fetch('/api/kites', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ receiverId, content })
+      });
+      if (!r.ok) return toast(await errorMessage(r, "Couldn't send that kite. Try again."), 'error');
+      toast(`Kite sent to ${name}.`);
+    } catch {
+      // The request may have arrived before the connection dropped.
+      toast(`Couldn't confirm your kite reached ${name}. Check Kites before sending it again.`, 'error');
+    }
   };
 
-  const blockUser = async (id: string) => {
-    if (!confirm('Block this user?')) return;
-    await fetch(`/api/block/${id}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-    setUsers(p => p.filter(u => u.id !== id));
+  const blockUser = async (id: string, name: string) => {
+    if (!(await confirm({ title: `Block ${name}?`, body: "Neither of you will be able to message the other, and they'll disappear from your Yard.", confirmLabel: 'Block', danger: true }))) return;
+    try {
+      const r = await fetch(`/api/block/${id}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return toast(await errorMessage(r, "Couldn't block that member. Try again."), 'error');
+      setUsers(p => p.filter(u => u.id !== id));
+      toast(`${name} is blocked.`);
+    } catch {
+      toast("Couldn't reach the server. Check your connection and try again.", 'error');
+    }
   };
 
   const filtered = users.filter(u => {
@@ -85,7 +99,7 @@ export default function TheYard() {
                   className="flex-1 flex items-center justify-center gap-2 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-strong transition-colors">
                   <Send size={13} /> Send Kite
                 </button>
-                <button onClick={() => blockUser(u.id)}
+                <button onClick={() => blockUser(u.id, u.name)}
                   title="Block user"
                   aria-label={`Block ${u.name}`}
                   className="p-2 rounded-xl border border-line text-ink-3 hover:text-red-400 hover:border-red-500/30 transition-colors">

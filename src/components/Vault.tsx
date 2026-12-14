@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Archive, FileText } from 'lucide-react';
 import { useAuth } from '../AuthContext';
+import { useFeedback, errorMessage } from './ui/Feedback';
 
 const CATEGORIES = ['general', 'identity', 'legal', 'employment', 'housing', 'medical', 'financial', 'education'];
 
 export default function Vault() {
   const { token } = useAuth();
+  const { toast, confirm } = useFeedback();
   const [docs, setDocs] = useState<any[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title: '', category: 'general', notes: '' });
@@ -22,10 +24,16 @@ export default function Vault() {
     if (r.ok) { setDocs(p => [{ id: d.id, title: form.title, category: form.category, created_at: new Date().toISOString() }, ...p]); setShowForm(false); setForm({ title: '', category: 'general', notes: '' }); }
   };
 
-  const del = async (id: string) => {
-    if (!confirm('Delete this document record?')) return;
-    await fetch(`/api/documents/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-    setDocs(p => p.filter(d => d.id !== id));
+  const del = async (id: string, title: string) => {
+    if (!(await confirm({ title: `Delete "${title}"?`, body: 'This removes the record from your Vault. It cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
+    try {
+      const r = await fetch(`/api/documents/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return toast(await errorMessage(r, "Couldn't delete that document. Try again."), 'error');
+      setDocs(p => p.filter(d => d.id !== id));
+      toast('Document deleted.');
+    } catch {
+      toast("Couldn't reach the server. Check your connection and try again.", 'error');
+    }
   };
 
   const CAT_COLORS: Record<string, string> = { identity: 'bg-blue-500/15 text-blue-300', legal: 'bg-red-500/15 text-red-300', employment: 'bg-accent-soft text-accent-ink', housing: 'bg-green-500/15 text-green-300', medical: 'bg-pink-500/15 text-pink-300', financial: 'bg-amber-500/15 text-amber-300', education: 'bg-purple-500/15 text-purple-300', general: 'bg-surface-2 text-ink-2' };
@@ -73,7 +81,7 @@ export default function Vault() {
                 <p className="text-xs text-ink-3 mt-0.5">Added {new Date(d.created_at).toLocaleDateString()}</p>
               </div>
               <span className={`text-[11px] px-2 py-1 rounded-full font-semibold capitalize shrink-0 ${CAT_COLORS[d.category] || CAT_COLORS.general}`}>{d.category}</span>
-              <button onClick={() => del(d.id)} aria-label={`Delete ${d.title}`} className="p-2 rounded-xl text-ink-3 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"><Trash2 size={14} /></button>
+              <button onClick={() => del(d.id, d.title)} aria-label={`Delete ${d.title}`} className="p-2 rounded-xl text-ink-3 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"><Trash2 size={14} /></button>
             </div>
           ))}
         </div>
