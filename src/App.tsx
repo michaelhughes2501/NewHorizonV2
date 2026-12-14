@@ -16,6 +16,7 @@ import { useMediaQuery } from './hooks/useMediaQuery';
 import { ROUTES, pathFor, type Tab } from './routes';
 import { AvatarBubble } from './components/ui/AvatarBubble';
 import { BrandMark } from './components/ui/BrandMark';
+import { FeedbackProvider } from './components/ui/Feedback';
 import Auth from './components/Auth';
 import Landing from './components/Landing';
 import Resources from './components/Resources';
@@ -429,7 +430,9 @@ export default function App() {
       <MotionConfig reducedMotion="user">
         <BrowserRouter>
           <AuthProvider>
-            <AppRoutes />
+            <FeedbackProvider>
+              <AppRoutes />
+            </FeedbackProvider>
           </AuthProvider>
         </BrowserRouter>
         {/* Same as Speed Insights in main.tsx: the dev debug script is blocked by the

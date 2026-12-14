@@ -1,19 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Edit, Scale } from 'lucide-react';
 import { useAuth } from '../AuthContext';
+import { useFeedback, errorMessage } from './ui/Feedback';
 
 const STATUSES = ['active', 'pending', 'closed', 'appealing'];
 
 export default function CaseTracker() {
   const { token } = useAuth();
+  const { toast, confirm } = useFeedback();
   const [cases, setCases] = useState<any[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState({ case_number: '', court: '', status: 'active', next_hearing_date: '', notes: '' });
 
-  useEffect(() => {
+  const loadCases = () =>
     fetch('/api/legal-cases', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json()).then(d => Array.isArray(d) && setCases(d)).catch(() => {});
+
+  useEffect(() => {
+    loadCases();
   }, [token]);
 
   const submit = async (e: React.FormEvent) => {
@@ -30,9 +35,18 @@ export default function CaseTracker() {
   };
 
   const del = async (id: string) => {
-    if (!confirm('Delete this case?')) return;
-    await fetch(`/api/legal-cases/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-    setCases(p => p.filter(c => c.id !== id));
+    if (!(await confirm({ title: 'Delete this case?', body: 'Its hearing date and notes will be removed. This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
+    try {
+      const r = await fetch(`/api/legal-cases/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return toast(await errorMessage(r, "Couldn't delete that case. Try again."), 'error');
+      setCases(p => p.filter(c => c.id !== id));
+      toast('Case deleted.');
+    } catch {
+      // The delete may have gone through before the connection dropped, so
+      // reload the list to show what the server really has.
+      await loadCases();
+      toast("We couldn't confirm that delete, so the list was reloaded. Check it before trying again.", 'error');
+    }
   };
 
   const edit = (c: any) => { setEditing(c); setForm({ case_number: c.case_number || '', court: c.court || '', status: c.status, next_hearing_date: c.next_hearing_date || '', notes: c.notes || '' }); setShowForm(true); };
@@ -93,7 +107,7 @@ export default function CaseTracker() {
                 </div>
                 <div className="flex gap-2 shrink-0">
                   <button onClick={() => edit(c)} className="p-2 rounded-xl text-ink-3 hover:text-accent-ink hover:bg-accent-soft transition-colors"><Edit size={14} /></button>
-                  <button onClick={() => del(c.id)} className="p-2 rounded-xl text-ink-3 hover:text-red-400 hover:bg-red-500/10 transition-colors"><Trash2 size={14} /></button>
+                  <button onClick={() => del(c.id)} aria-label={`Delete case ${c.case_number || ''}`.trim()} className="p-2 rounded-xl text-ink-3 hover:text-red-400 hover:bg-red-500/10 transition-colors"><Trash2 size={14} /></button>
                 </div>
               </div>
             </div>

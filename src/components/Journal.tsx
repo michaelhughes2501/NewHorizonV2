@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Eye, EyeOff, Save, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../AuthContext';
+import { useFeedback, errorMessage } from './ui/Feedback';
 import { JournalEntry } from '../types';
 
 export default function Journal() {
   const { token } = useAuth();
+  const { toast, confirm } = useFeedback();
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [active, setActive] = useState<JournalEntry | null>(null);
   const [isNew, setIsNew] = useState(false);
@@ -33,9 +35,18 @@ export default function Journal() {
   };
 
   const del = async (id: string) => {
-    if (!confirm('Delete this entry?')) return;
-    await fetch(`/api/journal/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-    fetchEntries(); setActive(null);
+    if (!(await confirm({ title: 'Delete this entry?', body: 'This journal entry will be gone for good.', confirmLabel: 'Delete', danger: true }))) return;
+    try {
+      const r = await fetch(`/api/journal/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return toast(await errorMessage(r, "Couldn't delete that entry. Try again."), 'error');
+      fetchEntries(); setActive(null); setIsNew(false); setForm({ title: '', content: '', is_shared: false });
+      toast('Entry deleted.');
+    } catch {
+      // The delete may have gone through before the connection dropped, so
+      // reload the list to show what the server really has.
+      await fetchEntries();
+      toast("We couldn't confirm that delete, so the list was reloaded. Check it before trying again.", 'error');
+    }
   };
 
   const open = (e: JournalEntry) => {

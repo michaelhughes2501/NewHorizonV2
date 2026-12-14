@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { Plus, ArrowLeft, Send, Flag, ThumbsUp, EyeOff, Eye } from 'lucide-react';
 import * as m from 'motion/react-m';
 import { useAuth } from '../AuthContext';
+import { useFeedback, errorMessage } from './ui/Feedback';
 import { AvatarBubble } from './ui/AvatarBubble';
 
 const CATEGORIES = ['general', 'employment', 'housing', 'mental health', 'sobriety', 'legal', 'family', 'success', 'support'];
 
 export default function Forum() {
   const { token, user } = useAuth();
+  const { toast } = useFeedback();
   const [threads, setThreads] = useState<any[]>([]);
   const [active, setActive] = useState<any>(null);
   const [replies, setReplies] = useState<any[]>([]);
@@ -45,11 +47,16 @@ export default function Forum() {
   };
 
   const flag = async (type: 'thread' | 'reply', id: string) => {
-    await fetch('/api/reports', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ target_type: type, target_id: id, reason: 'flagged by user' })
-    });
-    alert('Reported to moderators.');
+    try {
+      const r = await fetch('/api/reports', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ target_type: type, target_id: id, reason: 'flagged by user' })
+      });
+      if (!r.ok) return toast(await errorMessage(r, "Couldn't send that report. Try again."), 'error');
+      toast('Reported. A moderator will review it.');
+    } catch {
+      toast("Couldn't reach the server. Check your connection and try again.", 'error');
+    }
   };
 
   if (active) return (
@@ -65,7 +72,7 @@ export default function Forum() {
             <p className="text-xs text-ink-3 mt-1">{active.author_name} · {active.category} · {new Date(active.created_at).toLocaleDateString()}</p>
             <p className="text-ink-2 mt-4 leading-relaxed whitespace-pre-wrap">{active.content}</p>
           </div>
-          <button onClick={() => flag('thread', active.id)} className="p-2 rounded-lg text-ink-3 hover:text-red-400 hover:bg-red-500/10 transition-colors"><Flag size={15} /></button>
+          <button onClick={() => flag('thread', active.id)} aria-label="Report this post" title="Report" className="p-2 rounded-lg text-ink-3 hover:text-red-400 hover:bg-red-500/10 transition-colors"><Flag size={15} /></button>
         </div>
       </div>
 
@@ -76,7 +83,7 @@ export default function Forum() {
           <div className="flex-1">
             <div className="flex items-center justify-between">
               <p className="font-medium text-sm text-ink">{r.author_name}</p>
-              <button onClick={() => flag('reply', r.id)} className="p-1 text-ink-3 hover:text-red-400 transition-colors"><Flag size={13} /></button>
+              <button onClick={() => flag('reply', r.id)} aria-label="Report this reply" title="Report" className="p-1 text-ink-3 hover:text-red-400 transition-colors"><Flag size={13} /></button>
             </div>
             <p className="text-ink-2 text-sm mt-1 leading-relaxed">{r.content}</p>
           </div>

@@ -2,9 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { ShieldCheck, CheckCircle, XCircle, Clock, Users } from 'lucide-react';
 import { useAuth } from '../AuthContext';
 import { AvatarBubble } from './ui/AvatarBubble';
+import { useFeedback, errorMessage } from './ui/Feedback';
 
 export default function MentorshipTab() {
   const { user, token } = useAuth();
+  const { toast } = useFeedback();
   const [mentors, setMentors] = useState<any[]>([]);
   const [mentorships, setMentorships] = useState<any[]>([]);
   const [isMentor, setIsMentor] = useState(false);
@@ -28,9 +30,15 @@ export default function MentorshipTab() {
     if (r.ok) setIsMentor(d.is_mentor === 1);
   };
 
-  const request = async (mentorId: string) => {
-    const r = await fetch(`/api/mentorships/request/${mentorId}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-    if (r.ok) { alert('Request sent!'); fetchMentorships(); } else { const d = await r.json(); alert(d.error); }
+  const request = async (mentorId: string, name: string) => {
+    try {
+      const r = await fetch(`/api/mentorships/request/${mentorId}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return toast(await errorMessage(r, "Couldn't send that request. Try again."), 'error');
+      toast(`Request sent to ${name}.`);
+      fetchMentorships();
+    } catch {
+      toast("Couldn't reach the server. Check your connection and try again.", 'error');
+    }
   };
 
   const fetchMentorships = () =>
@@ -133,7 +141,7 @@ export default function MentorshipTab() {
                   </div>
                 </div>
                 {m.bio && <p className="text-sm text-ink-2 mb-3 line-clamp-2">{m.bio}</p>}
-                <button onClick={() => request(m.id)}
+                <button onClick={() => request(m.id, m.name)}
                   className="w-full py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-strong transition-colors">
                   Request Mentor
                 </button>
