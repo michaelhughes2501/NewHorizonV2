@@ -13,9 +13,12 @@ export default function CaseTracker() {
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState({ case_number: '', court: '', status: 'active', next_hearing_date: '', notes: '' });
 
-  useEffect(() => {
+  const loadCases = () =>
     fetch('/api/legal-cases', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json()).then(d => Array.isArray(d) && setCases(d)).catch(() => {});
+
+  useEffect(() => {
+    loadCases();
   }, [token]);
 
   const submit = async (e: React.FormEvent) => {
@@ -39,7 +42,10 @@ export default function CaseTracker() {
       setCases(p => p.filter(c => c.id !== id));
       toast('Case deleted.');
     } catch {
-      toast("Couldn't reach the server. Check your connection and try again.", 'error');
+      // The delete may have gone through before the connection dropped, so
+      // reload the list to show what the server really has.
+      await loadCases();
+      toast("We couldn't confirm that delete, so the list was reloaded. Check it before trying again.", 'error');
     }
   };
 

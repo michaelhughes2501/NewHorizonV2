@@ -131,11 +131,14 @@ export function useFeedback(): FeedbackApi {
 
 function ToastRegion({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
   // Both live regions stay mounted so screen readers announce what is added to them.
+  // role="alert" is already assertive, so it gets no aria-live of its own.
   const region = (tone: Tone) => (
     <div
       role={tone === 'error' ? 'alert' : 'status'}
-      aria-live={tone === 'error' ? 'assertive' : 'polite'}
-      className="contents"
+      aria-live={tone === 'error' ? undefined : 'polite'}
+      data-toast-region={tone}
+      // Spacing between the two regions only when the error one has messages.
+      className="flex flex-col gap-2 [[data-toast-region=error]:not(:empty)+&]:mt-2"
     >
       {toasts.filter(t => t.tone === tone).map(t => (
         <div
@@ -165,7 +168,7 @@ function ToastRegion({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: n
   );
 
   return (
-    <div className="pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex flex-col items-stretch gap-2 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96">
+    <div className="pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex flex-col items-stretch sm:left-auto sm:right-6 sm:bottom-6 sm:w-96">
       {region('error')}
       {region('success')}
     </div>

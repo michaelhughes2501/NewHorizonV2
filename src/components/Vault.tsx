@@ -12,10 +12,11 @@ export default function Vault() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title: '', category: 'general', notes: '' });
 
-  useEffect(() => {
+  const loadDocs = () =>
     fetch('/api/documents', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json()).then(d => Array.isArray(d) && setDocs(d)).catch(() => {});
-  }, [token]);
+
+  useEffect(() => { loadDocs(); }, [token]);
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,7 +33,10 @@ export default function Vault() {
       setDocs(p => p.filter(d => d.id !== id));
       toast('Document deleted.');
     } catch {
-      toast("Couldn't reach the server. Check your connection and try again.", 'error');
+      // The delete may have gone through before the connection dropped, so
+      // reload the list to show what the server really has.
+      await loadDocs();
+      toast("We couldn't confirm that delete, so the list was reloaded. Check it before trying again.", 'error');
     }
   };
 

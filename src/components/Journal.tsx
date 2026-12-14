@@ -39,10 +39,13 @@ export default function Journal() {
     try {
       const r = await fetch(`/api/journal/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
       if (!r.ok) return toast(await errorMessage(r, "Couldn't delete that entry. Try again."), 'error');
-      fetchEntries(); setActive(null);
+      fetchEntries(); setActive(null); setIsNew(false); setForm({ title: '', content: '', is_shared: false });
       toast('Entry deleted.');
     } catch {
-      toast("Couldn't reach the server. Check your connection and try again.", 'error');
+      // The delete may have gone through before the connection dropped, so
+      // reload the list to show what the server really has.
+      await fetchEntries();
+      toast("We couldn't confirm that delete, so the list was reloaded. Check it before trying again.", 'error');
     }
   };
 
