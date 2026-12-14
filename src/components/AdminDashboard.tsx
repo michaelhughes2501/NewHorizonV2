@@ -10,22 +10,40 @@ export default function AdminDashboard() {
   const [error, setError] = useState('');
   const [reports, setReports] = useState<any[]>([]);
 
+  // Loads users and reports from the server, each on its own so one failing
+  // doesn't blank the other. Resolves true only if both loaded.
+  const load = async () => {
+    const get = (url: string) => fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : Promise.reject(r.status)));
+    const [u, r] = await Promise.allSettled([get('/api/admin/users'), get('/api/admin/reports')]);
+    if (u.status === 'fulfilled' && Array.isArray(u.value)) setUsers(u.value);
+    if (r.status === 'fulfilled' && Array.isArray(r.value)) setReports(r.value);
+    return u.status === 'fulfilled' && r.status === 'fulfilled';
+  };
+
   useEffect(() => {
-    fetch('/api/admin/users', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(d => Array.isArray(d) && setUsers(d)).catch(() => {});
-    fetch('/api/admin/reports', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(d => Array.isArray(d) && setReports(d)).catch(() => {});
+    load();
   }, [token]);
 
   // Runs an admin request; on refusal shows the server's reason and returns false,
   // so the list only changes when the server agreed.
   const act = async (url: string, method: string, body?: unknown) => {
-    const r = await fetch(url, {
-      method,
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${token}` },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (r.ok) { setError(''); return true; }
-    const d = await r.json().catch(() => ({}));
-    setError(d.error || 'That action failed. Try again.');
+    try {
+      const r = await fetch(url, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${token}` },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (r.ok) { setError(''); return true; }
+      const d = await r.json().catch(() => ({}));
+      setError(d.error || 'That action failed. Try again.');
+    } catch {
+      // The connection dropped, so the change may or may not have gone through.
+      // Reload the lists so a retry acts on what the server really has.
+      setError(await load()
+        ? "We couldn't confirm that change, so the lists were reloaded. Check them before trying again."
+        : "Couldn't reach the server, so we can't tell whether that change went through. Reload the page before trying again.");
+    }
     return false;
   };
 

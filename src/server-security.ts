@@ -94,8 +94,13 @@ export const ROLE_RANK: Record<string, number> = { user: 0, moderator: 1, admin:
 
 export interface RoleHolder { id: string; role?: string | null; is_admin?: number | null }
 
+// Own keys only: `"constructor" in ROLE_RANK` is true, so `in` would accept
+// Object.prototype names as roles.
+export const isRole = (role: unknown): role is string =>
+  typeof role === "string" && Object.hasOwn(ROLE_RANK, role);
+
 export const effectiveRole = (u: RoleHolder | null | undefined): string =>
-  u?.is_admin === 1 ? "super_admin" : (u?.role && u.role in ROLE_RANK ? u.role : "user");
+  u?.is_admin === 1 ? "super_admin" : (isRole(u?.role) ? u!.role! : "user");
 
 /**
  * Why `actor` may not take an admin action on `target`, or null when allowed.
