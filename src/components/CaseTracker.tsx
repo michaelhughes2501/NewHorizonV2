@@ -106,7 +106,7 @@ export default function CaseTracker() {
                   {c.notes && <p className="text-sm text-ink-2 mt-2">{c.notes}</p>}
                 </div>
                 <div className="flex gap-2 shrink-0">
-                  <button onClick={() => edit(c)} className="p-2 rounded-xl text-ink-3 hover:text-accent-ink hover:bg-accent-soft transition-colors"><Edit size={14} /></button>
+                  <button onClick={() => edit(c)} aria-label={`Edit case ${c.case_number || ''}`.trim()} className="p-2 rounded-xl text-ink-3 hover:text-accent-ink hover:bg-accent-soft transition-colors"><Edit size={14} aria-hidden="true" /></button>
                   <button onClick={() => del(c.id)} aria-label={`Delete case ${c.case_number || ''}`.trim()} className="p-2 rounded-xl text-ink-3 hover:text-red-400 hover:bg-red-500/10 transition-colors"><Trash2 size={14} /></button>
                 </div>
               </div>
