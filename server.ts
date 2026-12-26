@@ -1,7 +1,6 @@
 import { config as loadDotenv } from "dotenv";
 import express from "express";
 import helmet from "helmet";
-import { createServer as createViteServer } from "vite";
 import path from "path";
 import { fileURLToPath } from "url";
 import crypto from "crypto";
@@ -80,11 +79,15 @@ async function awardAchievement(userId: string, badge: string, label: string) {
 }
 
 // ─── Server ───────────────────────────────────────────────────────────────────
-async function startServer() {
+// Vercel imports this module and serves /api/* through api/index.ts, with the
+// built client on its CDN. Everywhere else (npm start, Docker, Render) this
+// file is the entrypoint and listens on PORT itself.
+const ON_VERCEL = Boolean(process.env.VERCEL);
+
+async function createApp() {
   const app = express();
   // Express 5 forwards a rejected promise from an async handler to next(err),
   // so failed queries reach the JSON error handler below.
-  const PORT = Number(process.env.PORT) || 3000;
   // Production unless explicitly asked otherwise (see src/server-runtime.ts).
   const RUNTIME_MODE = resolveRuntimeMode();
   const SESSION_TTL_DAYS = Math.max(1, Number(process.env.SESSION_TTL_DAYS) || 14);
@@ -980,9 +983,10 @@ async function startServer() {
 
   // ─── Vite Dev / Static ────────────────────────────────────────────────────────
   if (isDev) {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({ server: { middlewareMode: true }, appType: "spa" });
     app.use(vite.middlewares);
-  } else {
+  } else if (!ON_VERCEL) {
     if (!fs.existsSync(path.join(__dirname, "dist", "index.html"))) {
       console.warn("⚠️  Production mode but dist/ is missing. Run `npm run build` first, or `npm run dev` for local development.");
     }
@@ -994,7 +998,15 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => console.log(`✅ New Horizon running (${RUNTIME_MODE}) → http://localhost:${PORT}`));
+  return app;
 }
 
-startServer().catch(console.error);
+const app = await createApp();
+
+const isEntrypoint = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === __filename;
+if (isEntrypoint) {
+  const PORT = Number(process.env.PORT) || 3000;
+  app.listen(PORT, "0.0.0.0", () => console.log(`✅ New Horizon running (${resolveRuntimeMode()}) → http://localhost:${PORT}`));
+}
+
+export default app;
