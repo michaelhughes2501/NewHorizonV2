@@ -7,7 +7,9 @@
 //
 // With none of them set, createStorage returns null and uploads stay in
 // documents.file_data as before, so local runs and tests need no bucket.
-// Setting only some of them is a mistake, so it throws and names what is missing.
+// Partly set (a Neon integration injects the AWS_* names but no bucket name)
+// also returns null with a names-only warning: missing object storage must
+// never crash the whole API, login and health included.
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 
 export type FileStorage = {
@@ -27,7 +29,8 @@ export function createStorage(env: NodeJS.ProcessEnv): FileStorage | null {
   if (!value(env, "AWS_ENDPOINT_URL_S3") && !value(env, "STORAGE_BUCKET")) return null;
   const missing = REQUIRED.filter((name) => !value(env, name));
   if (missing.length) {
-    throw new Error(`Object storage is partly configured. Set ${missing.join(", ")} (or clear AWS_ENDPOINT_URL_S3 and STORAGE_BUCKET to keep files in the database).`);
+    console.error(`[storage] Object storage is partly configured: missing ${missing.join(", ")}. Vault files stay in the database until it is set.`);
+    return null;
   }
   const bucket = value(env, "STORAGE_BUCKET");
   const client = new S3Client({
