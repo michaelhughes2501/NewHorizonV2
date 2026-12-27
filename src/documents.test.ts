@@ -345,7 +345,7 @@ test("copy script: dry run by default, then copy, then clear, and safe to re-run
 test("server.ts stores Vault uploads in the bucket when storage is configured", async () => {
   const PORT = 4900 + Math.floor(Math.random() * 400);
   const base = `http://127.0.0.1:${PORT}`;
-  const env: NodeJS.ProcessEnv = { ...process.env, ...s3Env, NODE_ENV: "production", DB_DRIVER: "pglite", PORT: String(PORT), DATABASE_URL: "" };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...s3Env, NODE_ENV: "production", DB_DRIVER: "pglite", PORT: String(PORT), DATABASE_URL: "", V2_DATABASE_URL: "" };
   let log = "";
   const server: ChildProcess = spawn(process.execPath, ["--import", "tsx", "server.ts"], { cwd: root, env });
   server.stdout?.on("data", (d) => (log += d));

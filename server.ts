@@ -21,16 +21,23 @@ const __dirname = path.dirname(__filename);
 // Neon Postgres through DATABASE_URL. The tables come from
 // migrations/001_init.sql (`npm run migrate`). See src/db.ts for local runs.
 const db = await createDb(process.env, resolveRuntimeMode() === "production");
-// Sessions created before expiry existed get the same 14-day lifetime from creation.
-await db.run("UPDATE sessions SET expires_at = created_at + interval '14 days' WHERE expires_at IS NULL");
-await db.run("DELETE FROM sessions WHERE expires_at <= now()");
+// Boot housekeeping must never take the whole function down: if the database
+// is unreachable or unmigrated, /api/health reports degraded honestly instead
+// of every route dying at import time with FUNCTION_INVOCATION_FAILED.
+try {
+  // Sessions created before expiry existed get the same 14-day lifetime from creation.
+  await db.run("UPDATE sessions SET expires_at = created_at + interval '14 days' WHERE expires_at IS NULL");
+  await db.run("DELETE FROM sessions WHERE expires_at <= now()");
+} catch (err: any) {
+  console.error("[db] boot housekeeping failed:", err?.code || err?.message || "unknown error");
+}
 
 // ─── Vault File Storage ───────────────────────────────────────────────────────
 // S3-compatible object storage when AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID,
 // AWS_SECRET_ACCESS_KEY, AWS_REGION and STORAGE_BUCKET are set (src/storage.ts).
 // Without them, Vault files stay in documents.file_data as before.
 const storage = createStorage(process.env);
-const STORAGE_COLUMNS = await hasStorageColumns(db);
+const STORAGE_COLUMNS = await hasStorageColumns(db).catch(() => false);
 if (storage && !STORAGE_COLUMNS) {
   console.error("⚠️  Object storage is configured but documents.storage_key is missing. Run `npm run migrate`. Until then Vault files stay in the database.");
 } else if (!storage && resolveRuntimeMode() === "production") {
@@ -191,7 +198,17 @@ async function createApp() {
   };
 
   // ─── Health ──────────────────────────────────────────────────────────────────
-  app.get("/api/health", async (_, res) => res.json({ status: "ok", ts: Date.now() }));
+  app.get("/api/health", async (_, res) => {
+    try {
+      await Promise.race([
+        db.get("SELECT 1 AS ok"),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("db health timeout")), 5000)),
+      ]);
+      res.json({ status: "ok", database: true, dbKind: db.kind, ts: Date.now() });
+    } catch {
+      res.status(503).json({ status: "degraded", database: false, dbKind: db.kind, ts: Date.now() });
+    }
+  });
 
   // ─── Auth Routes ─────────────────────────────────────────────────────────────
   app.post("/api/auth/register", rateLimit("register"), async (req, res) => {
