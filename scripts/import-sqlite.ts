@@ -7,6 +7,7 @@
 // ALTER TABLEs) fall back to the Postgres column default.
 import { config as loadDotenv } from "dotenv";
 import pg from "pg";
+import { resolveDirectUrl, DIRECT_URL_NAMES } from "../src/db.ts";
 
 loadDotenv({ quiet: true });
 
@@ -30,9 +31,9 @@ export function toPg(column: string, value: unknown) {
 
 async function main() {
   const file = process.argv[2];
-  const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+  const url = resolveDirectUrl(process.env);
   if (!file || !url) {
-    console.error("Usage: DATABASE_URL_UNPOOLED=... npm run import:sqlite -- path/to/app.db");
+    console.error(`Usage: one of ${DIRECT_URL_NAMES.join(", ")} set, then: npm run import:sqlite -- data/app.db`);
     process.exit(1);
   }
   const { default: Database } = await import("better-sqlite3" as string);

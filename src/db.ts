@@ -96,12 +96,40 @@ async function createPgliteDb(): Promise<Db> {
   return wrap("pglite", (t, p) => pglite.query(t, p), (s) => pglite.exec(s), () => pglite.close());
 }
 
-export async function createDb(env: NodeJS.ProcessEnv = process.env, production = true): Promise<Db> {
-  if (env.DATABASE_URL) return createPgDb(env.DATABASE_URL);
-  if (production && env.DB_DRIVER !== "pglite") {
-    throw new Error("DATABASE_URL must be set in production. Set DB_DRIVER=pglite only for a throwaway in-memory database.");
+// Env-name resolution. Plain names are canonical; the V2_* prefixed names a
+// Vercel-Neon integration can inject are accepted as fallbacks so a prefixed
+// integration never leaves the app blind to its own database. Errors name the
+// accepted variables only, never values.
+export const POOLED_URL_NAMES = ["DATABASE_URL", "V2_DATABASE_URL"] as const;
+export const DIRECT_URL_NAMES = ["DIRECT_URL", "DATABASE_URL_UNPOOLED", "V2_DATABASE_URL_UNPOOLED"] as const;
+
+const firstSet = (env: NodeJS.ProcessEnv, names: readonly string[]) => {
+  for (const name of names) {
+    const value = env[name]?.trim();
+    if (value) return value;
   }
-  console.warn("[db] DATABASE_URL is not set: using an in-memory Postgres (PGlite). Data is lost on restart.");
+  return undefined;
+};
+
+/** Pooled connection string for runtime queries. */
+export const resolveDatabaseUrl = (env: NodeJS.ProcessEnv = process.env) =>
+  firstSet(env, POOLED_URL_NAMES);
+
+/** Unpooled/direct connection string for migrations and imports. Falls back
+ *  to the pooled string only when no direct name is set. */
+export const resolveDirectUrl = (env: NodeJS.ProcessEnv = process.env) =>
+  firstSet(env, DIRECT_URL_NAMES) ?? resolveDatabaseUrl(env);
+
+export async function createDb(env: NodeJS.ProcessEnv = process.env, production = true): Promise<Db> {
+  const url = resolveDatabaseUrl(env);
+  if (url) return createPgDb(url);
+  if (production && env.DB_DRIVER !== "pglite") {
+    throw new Error(
+      `Missing required environment variable: one of ${POOLED_URL_NAMES.join(", ")} must be set in production. ` +
+      "Set DB_DRIVER to pglite only for a throwaway local run.",
+    );
+  }
+  console.warn(`[db] ${POOLED_URL_NAMES.join(" / ")} is not set: using an in-memory Postgres (PGlite). Data is lost on restart.`);
   return createPgliteDb();
 }
 

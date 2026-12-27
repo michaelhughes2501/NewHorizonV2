@@ -10,7 +10,7 @@
 // STORAGE_BUCKET), and `npm run migrate` first. Safe to re-run: copied rows are
 // skipped. Try it on a Neon branch before the real database.
 import { config as loadDotenv } from "dotenv";
-import { createDb } from "../src/db.ts";
+import { createDb, resolveDirectUrl, DIRECT_URL_NAMES } from "../src/db.ts";
 import { createStorage } from "../src/storage.ts";
 import { copyDocumentsToStorage, hasStorageColumns } from "../src/documents.ts";
 
@@ -20,9 +20,9 @@ const args = new Set(process.argv.slice(2));
 const apply = args.has("--apply");
 const clear = args.has("--clear");
 
-const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+const url = resolveDirectUrl(process.env);
 if (!url) {
-  console.error("Set DATABASE_URL_UNPOOLED (or DATABASE_URL) first.");
+  console.error(`Set one of ${DIRECT_URL_NAMES.join(", ")} first.`);
   process.exit(1);
 }
 const storage = createStorage(process.env);

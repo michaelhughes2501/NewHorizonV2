@@ -5,6 +5,9 @@ import { defineConfig, loadEnv } from 'vite';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
+  // A prefixed Vercel-Neon integration injects V2_VITE_NEON_AUTH_URL instead of
+  // the plain name the client reads; bridge it at build time.
+  const neonAuthUrl = env.VITE_NEON_AUTH_URL || env.V2_VITE_NEON_AUTH_URL || '';
   return {
     plugins: [react(), tailwindcss()],
     define: {
@@ -12,6 +15,7 @@ export default defineConfig(({ mode }) => {
       // from /_vercel/..., which only exists on Vercel, so other hosts (e.g.
       // `npm start` serving dist/) skip it instead of logging a script error.
       __VERCEL_DEPLOY__: JSON.stringify(env.VERCEL === '1'),
+      ...(neonAuthUrl ? { 'import.meta.env.VITE_NEON_AUTH_URL': JSON.stringify(neonAuthUrl) } : {}),
     },
     resolve: {
       alias: {

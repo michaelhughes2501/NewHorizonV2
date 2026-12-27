@@ -3,13 +3,13 @@
 //   DATABASE_URL_UNPOOLED=postgres://... npm run migrate
 import { config as loadDotenv } from "dotenv";
 import pg from "pg";
-import { SCHEMA_SQL } from "../src/db.ts";
+import { SCHEMA_SQL, resolveDirectUrl, DIRECT_URL_NAMES } from "../src/db.ts";
 
 loadDotenv({ quiet: true });
 
-const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+const url = resolveDirectUrl(process.env);
 if (!url) {
-  console.error("Set DATABASE_URL_UNPOOLED (or DATABASE_URL) first.");
+  console.error(`Set one of ${DIRECT_URL_NAMES.join(", ")} first.`);
   process.exit(1);
 }
 const client = new pg.Client({ connectionString: url });
