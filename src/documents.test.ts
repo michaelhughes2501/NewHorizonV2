@@ -105,8 +105,8 @@ after(() => {
 test("storage is off with no settings, and a partial setup names what is missing", () => {
   assert.equal(createStorage({}), null);
   assert.equal(createStorage({ AWS_ACCESS_KEY_ID: "x", AWS_REGION: "us-east-1" }), null, "host-provided AWS_* alone don't turn it on");
-  assert.throws(() => createStorage({ STORAGE_BUCKET: "vault" }), /AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY/);
-  assert.throws(() => createStorage({ ...s3Env, STORAGE_BUCKET: "" }), /Set STORAGE_BUCKET/);
+  assert.equal(createStorage({ STORAGE_BUCKET: "vault" }), null, "partly configured storage falls back to the database, never crashes the API");
+  assert.equal(createStorage({ ...s3Env, STORAGE_BUCKET: "" }), null, "injected AWS_* names without a bucket fall back too");
   assert.equal(createStorage(s3Env)?.bucket, "vault");
 });
 
